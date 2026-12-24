@@ -89,21 +89,50 @@
       </div>
     </header>
 
-    <!-- Compact selected-object inspector -->
-    <aside id="object-inspector" class="capsule object-inspector" aria-label="Selected object details" hidden>
+    <!-- Compact selected-object inspector with editable fixture properties -->
+    <aside id="object-inspector" class="capsule object-inspector" aria-label="Selected object inspector" hidden>
       <div class="inspector-head">
         <span class="inspector-swatch" id="inspector-swatch" aria-hidden="true"></span>
         <span class="inspector-type" id="inspector-type">Circle</span>
+        <span class="material-badge" id="inspector-material">Wood</span>
         <button type="button" class="inspector-close" id="btn-deselect" aria-label="Deselect shape" title="Deselect (Esc)">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <path d="M4 4l8 8M12 4l-8 8" />
           </svg>
         </button>
       </div>
+
       <dl class="inspector-stats">
         <div class="stat-row"><dt>Mass</dt><dd id="inspector-mass">0.00</dd></div>
         <div class="stat-row"><dt>Speed</dt><dd id="inspector-speed">0.00</dd></div>
       </dl>
+
+      <div class="inspector-controls" aria-label="Editable physics properties">
+        <div class="prop-control">
+          <div class="prop-head">
+            <label for="input-density">Density</label>
+            <input type="number" id="input-density-num" class="prop-number" min="0.1" max="10" step="0.1" aria-label="Density value" />
+          </div>
+          <input type="range" id="input-density" class="range-input" min="0.1" max="10" step="0.1" />
+        </div>
+
+        <div class="prop-control">
+          <div class="prop-head">
+            <label for="input-friction">Friction</label>
+            <input type="number" id="input-friction-num" class="prop-number" min="0" max="1" step="0.01" aria-label="Friction value" />
+          </div>
+          <input type="range" id="input-friction" class="range-input" min="0" max="1" step="0.01" />
+        </div>
+
+        <div class="prop-control">
+          <div class="prop-head">
+            <label for="input-restitution">Restitution</label>
+            <input type="number" id="input-restitution-num" class="prop-number" min="0" max="1" step="0.01" aria-label="Restitution value" />
+          </div>
+          <input type="range" id="input-restitution" class="range-input" min="0" max="1" step="0.01" />
+        </div>
+      </div>
+
       <button type="button" class="inspector-delete" id="btn-delete-selected" aria-label="Delete selected shape" title="Delete (Del)">
         <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4.5 6h11" />
@@ -114,8 +143,23 @@
       </button>
     </aside>
 
-    <!-- Minimal settings popover -->
-    <section id="settings-panel" class="capsule settings-panel" aria-label="Display settings" hidden>
+    <!-- Settings & world gravity popover -->
+    <section id="settings-panel" class="capsule settings-panel" aria-label="Physics and display settings" hidden>
+      <div class="settings-header">
+        <span class="settings-title">Physics</span>
+        <button type="button" class="inline-reset-btn" id="btn-reset-gravity" aria-label="Reset gravity to default">Reset</button>
+      </div>
+
+      <div class="prop-control">
+        <div class="prop-head">
+          <label for="input-gravity">Gravity</label>
+          <span class="prop-readout" id="gravity-value">10.0</span>
+        </div>
+        <input type="range" id="input-gravity" class="range-input" min="0" max="25" step="0.5" value="10" aria-label="Gravity strength" />
+      </div>
+
+      <div class="settings-divider" aria-hidden="true"></div>
+
       <div class="settings-header">
         <span class="settings-title">Display</span>
       </div>
@@ -135,7 +179,7 @@
       <div class="settings-divider" aria-hidden="true"></div>
 
       <div class="shortcuts-list" aria-label="Keyboard shortcuts">
-        <div class="shortcut-row"><span>Circle, Box, Triangle</span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></div>
+        <div class="shortcut-row"><span>Shapes (Circle–Hex)</span><span><kbd>1</kbd>–<kbd>5</kbd></span></div>
         <div class="shortcut-row"><span>Slingshot launch</span><kbd>L</kbd></div>
         <div class="shortcut-row"><span>Grab &amp; throw</span><kbd>G</kbd></div>
         <div class="shortcut-row"><span>Select object</span><kbd>V</kbd></div>
@@ -148,6 +192,28 @@
         <div class="shortcut-row"><span>Close / Deselect</span><kbd>Esc</kbd></div>
       </div>
     </section>
+
+    <!-- Compact material preset bar above bottom dock -->
+    <div class="material-bar" role="group" aria-label="Material presets for new shapes">
+      <div class="capsule material-capsule">
+        <button type="button" class="mat-btn is-active" data-material="wood" aria-label="Wood material" aria-pressed="true" title="Wood (balanced)">
+          <span class="mat-dot" style="--dot:#d49a6a" aria-hidden="true"></span>
+          <span>Wood</span>
+        </button>
+        <button type="button" class="mat-btn" data-material="rubber" aria-label="Rubber material" aria-pressed="false" title="Rubber (high bounce &amp; grip)">
+          <span class="mat-dot" style="--dot:#e86a78" aria-hidden="true"></span>
+          <span>Rubber</span>
+        </button>
+        <button type="button" class="mat-btn" data-material="metal" aria-label="Metal material" aria-pressed="false" title="Metal (high density, low bounce)">
+          <span class="mat-dot" style="--dot:#8d99ae" aria-hidden="true"></span>
+          <span>Metal</span>
+        </button>
+        <button type="button" class="mat-btn" data-material="ice" aria-label="Ice material" aria-pressed="false" title="Ice (low friction)">
+          <span class="mat-dot" style="--dot:#7dd3fc" aria-hidden="true"></span>
+          <span>Ice</span>
+        </button>
+      </div>
+    </div>
 
     <!-- Bottom floating tool dock -->
     <nav class="bottom-dock" aria-label="Shape and interaction tools">
@@ -174,6 +240,22 @@
           </svg>
           <span class="tool-label">Triangle</span>
           <kbd class="tool-key">3</kbd>
+        </button>
+
+        <button type="button" class="tool-btn" data-shape="4" aria-label="Pentagon shape" aria-pressed="false" title="Pentagon (4)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="10,3.8 15.9,8.1 13.6,15.1 6.4,15.1 4.1,8.1" />
+          </svg>
+          <span class="tool-label">Penta</span>
+          <kbd class="tool-key">4</kbd>
+        </button>
+
+        <button type="button" class="tool-btn" data-shape="5" aria-label="Hexagon shape" aria-pressed="false" title="Hexagon (5)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="10,3.8 15.4,6.9 15.4,13.1 10,16.2 4.6,13.1 4.6,6.9" />
+          </svg>
+          <span class="tool-label">Hex</span>
+          <kbd class="tool-key">5</kbd>
         </button>
 
         <span class="divider" aria-hidden="true"></span>
