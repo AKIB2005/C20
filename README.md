@@ -44,13 +44,19 @@ C20/
 
 ## Technology
 
-- **JavaScript:** Application logic and interactions
-- **p5.js:** Canvas rendering and animation (`v1.11.4`)
-- **p5.play:** Sprite management and physics integration (`v3.31.0`)
-- **Planck.js:** 2D rigid-body physics simulation (`v1.4.2`)
-- **HTML/CSS:** Interface and responsive layout
+C20 is built with vanilla JavaScript, HTML, and CSS, without a frontend framework or build step.
 
-The application runs in the browser without a build step.
+- **JavaScript:** Application logic, input handling, and simulation controls.
+- **p5.js (v1.11.4):** Canvas rendering and animation.
+- **p5.play (v3.31.0):** Sprite management and physics integration.
+- **Planck.js (v1.4.2):** 2D rigid-body physics.
+- **HTML5 and CSS3:** Responsive interface and layout.
+
+### Technical Evolution
+
+C20 began as a small p5.js physics experiment. The project has since been updated to use compatible, explicitly versioned dependencies, replacing its earlier Matter.js integration with Planck.js to support the current p5.play runtime.
+
+The application continues to use p5.js. q5.js is a separate alternative and is not part of the current implementation.
 
 ## Live Demo
 
