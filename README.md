@@ -19,6 +19,9 @@ The project began as a small p5.js experiment and has since been expanded with r
 - **`G`** (or Grab tool) — Grab and throw existing dynamic shapes using mouse or touch
 - **`V`** (or Select tool) — Select a dynamic shape to inspect its type, material badge (`Custom` when edited), mass, and speed, and edit its live `Density`, `Friction`, and `Restitution`
 - **`E`** (or Erase tool) — Remove individual dynamic shapes without affecting static obstacles
+- **`A` / `R`** (or Attract / Repel tools) — Press and hold on the canvas to pull nearby dynamic shapes toward or push them away from the pointer (bounded falloff, adjustable radius `80–360 px` and strength `10–120`, inactive while paused)
+- **`X`** (or Explode tool) — Click or tap to trigger a single radial impulse with adjustable radius (`80–400 px`) and strength (`5–40`); respects Pause and triggers no hidden impulses while paused
+- **`J`** (or Connect tool) — Click two dynamic shapes to link them with a damped Planck.js `DistanceJoint` (`frequencyHz: 5`, `dampingRatio: 0.7`, max `40` connections); prevents self-connections, duplicate pairs, and static-wall links
 - **`Space`** (or Shake button) — Launch shapes upward with a random impulse
 - **`P`** (or Pause button) — Pause / Resume simulation
 - **`.`** (or Step button, while paused) — Advance exactly one physics step at the active speed preset
@@ -83,6 +86,7 @@ C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framewor
 - Added a unified Pointer Events pipeline for mouse and touch interactions, Planck fixture hit-testing for dynamic bodies, `GrabberJoint` (`MouseJoint`) dragging, pull-back slingshot spawning, exact single-step simulation advancement (`world.physicsUpdate`), and `world.timeScale` speed presets.
 - Added centralized material presets (`Wood`, `Rubber`, `Metal`, `Ice`), Pentagon and Hexagon convex polygon shapes with exact vertex selection outlines, live editable fixture properties (`density` with `body.resetMassData()`, `friction`, `restitution`), and bounded gravity controls (`0.0–25.0`, default `10.0`).
 - Added pooled collision particles via Planck.js `post-solve`, bounded `Float32Array` motion trails, hover/slingshot feedback cues, configurable effect quality tiers (`Low`, `Medium`, `High`), and `prefers-reduced-motion` handling.
+- Added bounded `Attract`/`Repel` force fields (`applyForceToCenter`), single-trigger radial `Explosion` impulses (`applyLinearImpulse`), and `DistanceJoint` connections (`frequencyHz`/`dampingRatio`, max `40`) with safe lifecycle cleanup on erase, clear, and resize.
 - C20 uses p5.js directly and does not use q5.js.
 
 ## Deployment
