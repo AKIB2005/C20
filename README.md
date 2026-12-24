@@ -27,9 +27,9 @@ C20/
 
 ## 🛠 Built With
 
-- [p5.js v1.9](https://p5js.org/) — Creative coding library
-- [p5.play v3](https://p5play.org/) — Game library built on top of p5.js
-- [Matter.js](https://brm.io/matter-js/) — 2D physics engine (used by p5.play)
+- [p5.js v1.11.4](https://p5js.org/) — Creative coding library
+- [p5.play v3.31.0](https://p5play.org/) — Game library built on top of p5.js
+- [Planck.js v1.4.2](https://piqnt.com/planck.js/) — 2D physics engine (Box2D port required by p5.play v3)
 
 ## 🌐 Live Demo
 

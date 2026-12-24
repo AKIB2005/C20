@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────
-//  p5.play + Matter.js  –  Physics Playground
+//  p5.play v3 + Planck.js  –  Physics Playground
 //  Click to drop shapes, Space to shake world
 // ─────────────────────────────────────────────
 
@@ -19,51 +19,60 @@ const PALETTE = [
   '#69db7c', '#4dabf7', '#cc5de8', '#f06595'
 ];
 
-let bgGfx;       // off-screen background gradient
+let cnv;         // p5 canvas reference
+let bgGfx;       // off-screen background gradient + static grid
 
 // ── p5 setup ────────────────────────────────
 function setup() {
-  let cnv = createCanvas(W, H);
+  cnv = createCanvas(W, H);
   cnv.parent('canvas-container');
 
-  // p5.play uses Matter.js under the hood; world gravity
+  // p5.play v3 uses Planck.js (Box2D) under the hood; world gravity
   world.gravity.y = 10;
+
+  // Draw sprites manually inside draw() so the HUD renders above them
+  allSprites.autoDraw = false;
 
   buildWalls();
   balls = new Group();
 
-  // Pre-render background so we don't recompute every frame
+  // Pre-render background gradient and static dot grid once
   bgGfx = createGraphics(W, H);
   drawBackground(bgGfx);
+  drawGrid(bgGfx);
 }
 
 // ── p5 draw loop ─────────────────────────────
 function draw() {
-  // Static background
+  // Static background + baked dot grid
   image(bgGfx, 0, 0);
 
-  // Grid overlay (subtle)
-  drawGrid();
-
-  // Draw all sprites (p5.play handles physics update automatically)
-  drawSprites();
+  // Draw all sprites explicitly before the HUD (p5.play v3 replaced drawSprites())
+  allSprites.draw();
 
   // HUD: shape selector
   drawHUD();
 
-  // Remove sprites that fell off the bottom
-  for (let s of [...balls]) {
-    if (s.y > H + 60) s.remove();
+  // Remove sprites that fell off the bottom (no per-frame array clone)
+  for (let i = balls.length - 1; i >= 0; i--) {
+    if (balls[i].y > H + 60) balls[i].remove();
   }
 }
 
 // ── Input ────────────────────────────────────
-function mousePressed() {
+function mousePressed(event) {
+  if (event && event.button !== 0) return;
+  if (cnv && event && event.target !== cnv.elt) return;
+  if (mouseX < 0 || mouseX > W || mouseY < 0 || mouseY > H) return;
   spawnShape(mouseX, mouseY);
 }
 
-function keyPressed() {
-  if (key === ' ') shakeWorld();
+function keyPressed(event) {
+  if (key === ' ' || keyCode === 32) {
+    if (event) event.preventDefault();
+    shakeWorld();
+    return false;
+  }
   if (key === '1') shapeMode = 1;
   if (key === '2') shapeMode = 2;
   if (key === '3') shapeMode = 3;
@@ -71,35 +80,35 @@ function keyPressed() {
 
 // ── Spawn a physics shape ────────────────────
 function spawnShape(x, y) {
-  let s = new balls.Sprite(x, y);
+  // Cap total on-screen shapes to keep perf smooth
+  if (balls.length >= 80) balls[0].remove();
+
+  let s;
+  if (shapeMode === 1) {
+    // Circle
+    s = new balls.Sprite(x, y, random(24, 56));
+  } else if (shapeMode === 2) {
+    // Box
+    let sz = random(20, 50);
+    s = new balls.Sprite(x, y, sz, sz * random(0.6, 1.4));
+    s.rotation = random(-20, 20);
+  } else {
+    // Triangle (p5.play v3 regular polygon constructor)
+    s = new balls.Sprite(x, y, random(28, 54), 'triangle');
+    s.rotation = random(0, 360);
+  }
+
   s.color = random(PALETTE);
-  s.stroke = false;
-  s.mass   = random(1, 4);
+  s.strokeWeight = 0;
+
+  // Apply physics properties after collider geometry is finalized
+  s.mass = random(1, 4);
   s.bounciness = 0.55;
-  s.friction    = 0.4;
+  s.friction = 0.4;
 
   // Give it a little random kick
   s.vel.x = random(-3, 3);
   s.vel.y = random(-2, 1);
-
-  if (shapeMode === 1) {
-    // Circle
-    s.diameter = random(24, 56);
-  } else if (shapeMode === 2) {
-    // Box
-    let sz = random(20, 50);
-    s.width  = sz;
-    s.height = sz * random(0.6, 1.4);
-    s.rotation = random(-20, 20);
-  } else {
-    // Triangle (p5.play polygon)
-    s.shape    = 'triangle';
-    s.diameter = random(28, 54);
-    s.rotation = random(0, 360);
-  }
-
-  // Cap total on-screen shapes to keep perf smooth
-  if (balls.length > 80) balls[0].remove();
 }
 
 // ── Build static boundary walls ─────────────
@@ -139,25 +148,22 @@ function shakeWorld() {
 
 // ── Background gradient (off-screen) ─────────
 function drawBackground(g) {
-  g.noStroke();
-  for (let y = 0; y < H; y++) {
-    let t   = y / H;
-    let r   = lerp(18,  10,  t);
-    let gr  = lerp(14,   8,  t);
-    let b   = lerp(42,  24,  t);
-    g.stroke(r, gr, b);
-    g.line(0, y, W, y);
-  }
+  const ctx = g.drawingContext;
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, 'rgb(18, 14, 42)');
+  grad.addColorStop(1, 'rgb(10, 8, 24)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
 }
 
-// ── Subtle dot-grid ───────────────────────────
-function drawGrid() {
-  stroke(255, 255, 255, 8);
-  strokeWeight(1);
+// ── Subtle dot-grid (baked into off-screen bg) ─
+function drawGrid(g) {
+  g.stroke(255, 255, 255, 8);
+  g.strokeWeight(1);
   let step = 32;
   for (let x = step; x < W; x += step)
     for (let y = step; y < H; y += step)
-      point(x, y);
+      g.point(x, y);
 }
 
 // ── On-canvas HUD ────────────────────────────
