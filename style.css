@@ -228,6 +228,8 @@ body.mode-connect #canvas-container canvas {
 .speed-btn,
 .mat-btn,
 .quality-btn,
+.scene-action-btn,
+.preset-item,
 .inspector-close,
 .inspector-delete,
 .inline-reset-btn {
@@ -312,6 +314,8 @@ body.mode-connect #canvas-container canvas {
 .speed-btn:focus-visible,
 .mat-btn:focus-visible,
 .quality-btn:focus-visible,
+.scene-action-btn:focus-visible,
+.preset-item:focus-visible,
 .inspector-close:focus-visible,
 .inspector-delete:focus-visible,
 .inline-reset-btn:focus-visible,
@@ -717,12 +721,13 @@ body.hide-hints .tool-key {
 }
 
 /* ── Settings popover ──────────────────────────────── */
-.settings-panel {
+.settings-panel,
+.scenes-panel {
   position: fixed;
   top: calc(var(--edge-top) + 48px);
   right: var(--edge-right);
   z-index: 20;
-  width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right)));
+  width: min(286px, calc(100vw - var(--edge-left) - var(--edge-right)));
   max-height: calc(100dvh - var(--edge-top) - var(--edge-bottom) - 120px);
   overflow-y: auto;
   flex-direction: column;
@@ -730,6 +735,150 @@ body.hide-hints .tool-key {
   gap: 10px;
   padding: 14px;
   background: var(--surface-popover);
+}
+
+.panel-schema {
+  font-size: 0.68rem;
+  font-weight: 560;
+  color: var(--text-subtle);
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
+
+.scene-actions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.scene-action-btn {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 0.76rem;
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-muted);
+}
+
+.scene-action-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.scene-action-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.confirm-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  font-size: 0.76rem;
+  color: var(--warning-text);
+}
+
+.confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.confirm-replace {
+  color: #0b0e18;
+  background: var(--warning-text);
+  border-color: var(--warning-text);
+}
+
+.confirm-replace:hover:not(:disabled) {
+  background: #ffdc85;
+  color: #0b0e18;
+  border-color: #ffdc85;
+}
+
+.panel-status {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  background: rgba(143, 168, 255, 0.12);
+  border: 1px solid var(--border-accent);
+}
+
+.panel-status.is-error {
+  color: #ffc2c6;
+  background: rgba(242, 132, 140, 0.14);
+  border-color: rgba(242, 132, 140, 0.45);
+}
+
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preset-item {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.preset-item:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--text);
+}
+
+.preset-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.preset-desc {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--text-subtle);
+}
+
+/* ── Ephemeral status toast ────────────────────────── */
+.status-toast {
+  position: fixed;
+  top: calc(var(--edge-top) + 48px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  pointer-events: none;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+  font-weight: 520;
+  border-radius: 10px;
+  background: var(--surface-popover);
+  border-color: var(--border-accent);
+  color: var(--text);
+  max-width: calc(100vw - var(--edge-left) - var(--edge-right));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-toast.is-error {
+  border-color: rgba(242, 132, 140, 0.55);
+  color: #ffc2c6;
 }
 
 .settings-header {
@@ -856,8 +1005,18 @@ body.hide-hints .tool-key {
     font-size: 0.72rem;
   }
 
-  .settings-panel {
+  .settings-panel,
+  .scenes-panel {
     top: calc(var(--edge-top) + 88px);
+  }
+
+  .status-toast {
+    top: calc(var(--edge-top) + 48px);
+    left: var(--edge-left);
+    transform: none;
+    max-width: calc(100vw - var(--edge-left) - var(--edge-right) - 160px);
+    padding: 5px 10px;
+    font-size: 0.74rem;
   }
 }
 

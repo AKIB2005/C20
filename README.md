@@ -22,14 +22,28 @@ The project began as a small p5.js experiment and has since been expanded with r
 - **`A` / `R`** (or Attract / Repel tools) — Press and hold on the canvas to pull nearby dynamic shapes toward or push them away from the pointer (bounded falloff, adjustable radius `80–360 px` and strength `10–120`, inactive while paused)
 - **`X`** (or Explode tool) — Click or tap to trigger a single radial impulse with adjustable radius (`80–400 px`) and strength (`5–40`); respects Pause and triggers no hidden impulses while paused
 - **`J`** (or Connect tool) — Click two dynamic shapes to link them with a damped Planck.js `DistanceJoint` (`frequencyHz: 5`, `dampingRatio: 0.7`, max `40` connections); prevents self-connections, duplicate pairs, and static-wall links
+- **`S`** (or Scenes button) — Open the Scenes popover to export/import JSON scenes, use browser Quick Save/Quick Load, or load built-in experiment presets
 - **`Space`** (or Shake button) — Launch shapes upward with a random impulse
 - **`P`** (or Pause button) — Pause / Resume simulation
 - **`.`** (or Step button, while paused) — Advance exactly one physics step at the active speed preset
 - **Speed presets (`0.25×`, `0.5×`, `1×`)** — Adjust simulation time scale
 - **`Del` / `Backspace`** (or inspector Delete button) — Delete the currently selected shape
 - **`C`** (or Clear button) — Clear all active dynamic shapes
-- **`Esc`** — Close the Settings panel, cancel an active drag, or deselect an object
+- **`Esc`** — Cancel a pending scene-replacement prompt, close open popovers (`Scenes` / `Settings`), cancel an active drag or pending connection, or deselect an object
 - **Settings** — Adjust bounded world gravity (`0.0–25.0`, default `10.0`) with reset; toggle collision effects, motion trails, and effect quality (`Low`, `Medium`, `High`); and toggle background dot grid and keyboard keycap hints
+
+## Scenes, Presets & Sharing
+
+- **Versioned JSON format (`schemaVersion: 1`):** Scenes export as human-readable `c20-scene.json` files containing logical reference canvas dimensions, gravity, dynamic bodies (stable scene-local IDs, shape type and dimensions, position, rotation, linear and angular velocity, material preset, and custom fixture properties), and distance joints (endpoint IDs, rest length, `frequencyHz`, `dampingRatio`, and `collideConnected`). Transient UI state, particle effects, and live engine objects are excluded.
+- **Safe import validation:** Imported JSON files (max `128 KB`, `.json` only) are fully validated before modifying the active world. Invalid syntax, unsupported schema versions, missing fields, non-finite or out-of-range numbers, invalid shapes or materials, duplicate IDs, missing joint endpoints, self-connections, duplicate pairs, and counts above `80` bodies or `40` joints are rejected while preserving the current scene. Reconstruction builds plain objects to prevent prototype pollution and respects `world.isLocked()`.
+- **Local Quick Save / Quick Load:** Stores a single scene slot in browser `localStorage` under `c20.quicksave.v1` (bounded to `128 KB`). Availability depends on browser storage permissions and persists only in the current browser origin.
+- **Built-in experiment presets:** Defined as pure data and routed through the same validated loader, with an inline confirmation prompt before replacing a non-empty scene:
+  - **Material Bounce Lab** — Compare Rubber, Wood, Metal, and Ice rebound and ramp glide
+  - **Pendulum Lab** — Swinging distance-joint chain balanced across the center shelf
+  - **Chain Reaction** — Linked bodies struck by a fast metal projectile
+  - **Gravity Lab** — All five shapes drifting in low gravity (`2.5`) for tuning tests
+- **Sharing:** Scenes are shared by exporting and importing `c20-scene.json` files. URL-encoded sharing is not implemented; no scene data is sent to a server.
+- **Persistence limitations:** Cross-viewport loads scale positions and dimensions proportionally to the active canvas, which can slightly alter aspect-dependent interactions (such as tight ramp clearances). Quick Save holds one local slot and does not sync across devices.
 
 ## Visual Effects & Motion
 
@@ -62,6 +76,7 @@ To run C20 locally:
 ```text
 C20/
 ├── index.html    # Entry point, CDN libraries, and floating HUD controls
+├── scenes.js     # Scene schema v1, validation rules, and built-in presets
 ├── sketch.js     # Responsive canvas, physics setup, input, and UI bindings
 ├── style.css     # Design tokens, glass controls, and responsive styles
 ├── .gitignore    # Ignores OS/editor junk and old vendor files
@@ -87,6 +102,7 @@ C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framewor
 - Added centralized material presets (`Wood`, `Rubber`, `Metal`, `Ice`), Pentagon and Hexagon convex polygon shapes with exact vertex selection outlines, live editable fixture properties (`density` with `body.resetMassData()`, `friction`, `restitution`), and bounded gravity controls (`0.0–25.0`, default `10.0`).
 - Added pooled collision particles via Planck.js `post-solve`, bounded `Float32Array` motion trails, hover/slingshot feedback cues, configurable effect quality tiers (`Low`, `Medium`, `High`), and `prefers-reduced-motion` handling.
 - Added bounded `Attract`/`Repel` force fields (`applyForceToCenter`), single-trigger radial `Explosion` impulses (`applyLinearImpulse`), and `DistanceJoint` connections (`frequencyHz`/`dampingRatio`, max `40`) with safe lifecycle cleanup on erase, clear, and resize.
+- Added `scenes.js` with versioned JSON scene serialization/validation (`schemaVersion: 1`), file export/import (`c20-scene.json`), browser `localStorage` Quick Save/Quick Load, four pure-data experiment presets, and inline replacement confirmation.
 - C20 uses p5.js directly and does not use q5.js.
 
 ## Deployment
