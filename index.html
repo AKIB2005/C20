@@ -80,6 +80,15 @@
 
         <span class="divider" aria-hidden="true"></span>
 
+        <button type="button" class="icon-btn" id="btn-scenes" aria-label="Toggle scenes and presets" aria-expanded="false" aria-controls="scenes-panel" title="Scenes &amp; presets (S)">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3.5" y="4" width="13" height="12" rx="2" />
+            <path d="M3.5 8h13" />
+            <path d="M7.5 12h5" />
+          </svg>
+          <span class="btn-label">Scenes</span>
+        </button>
+
         <button type="button" class="icon-btn" id="btn-settings" aria-label="Toggle settings" aria-expanded="false" aria-controls="settings-panel" title="Settings">
           <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="10" cy="10" r="2.6" />
@@ -216,6 +225,7 @@
         <div class="shortcut-row"><span>Erase object</span><kbd>E</kbd></div>
         <div class="shortcut-row"><span>Attract / Repel</span><span><kbd>A</kbd> <kbd>R</kbd></span></div>
         <div class="shortcut-row"><span>Explode / Connect</span><span><kbd>X</kbd> <kbd>J</kbd></span></div>
+        <div class="shortcut-row"><span>Scenes &amp; presets</span><kbd>S</kbd></div>
         <div class="shortcut-row"><span>Shake shapes</span><kbd>Space</kbd></div>
         <div class="shortcut-row"><span>Pause / Resume</span><kbd>P</kbd></div>
         <div class="shortcut-row"><span>Step (while paused)</span><kbd>.</kbd></div>
@@ -224,6 +234,66 @@
         <div class="shortcut-row"><span>Close / Cancel</span><kbd>Esc</kbd></div>
       </div>
     </section>
+
+    <!-- Hidden JSON file picker for scene import -->
+    <input type="file" id="scene-file-input" accept=".json,application/json" hidden />
+
+    <!-- Scenes, presets & persistence popover -->
+    <section id="scenes-panel" class="capsule scenes-panel" aria-label="Scenes and experiment presets" hidden>
+      <div class="settings-header">
+        <span class="settings-title">Scenes</span>
+        <span class="panel-schema">Schema v1</span>
+      </div>
+
+      <div class="scene-actions-grid" role="group" aria-label="Save and load scene files">
+        <button type="button" class="scene-action-btn" id="btn-save-json" aria-label="Save scene as JSON file">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 3.5v9" />
+            <path d="M6.5 9.5L10 13l3.5-3.5" />
+            <path d="M4 15.5h12" />
+          </svg>
+          <span>Save JSON</span>
+        </button>
+
+        <button type="button" class="scene-action-btn" id="btn-load-json" aria-label="Load scene from JSON file">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10 13V4" />
+            <path d="M6.5 7.5L10 4l3.5 3.5" />
+            <path d="M4 15.5h12" />
+          </svg>
+          <span>Load JSON</span>
+        </button>
+
+        <button type="button" class="scene-action-btn" id="btn-quick-save" aria-label="Save scene to local browser storage">
+          <span>Quick Save</span>
+        </button>
+
+        <button type="button" class="scene-action-btn" id="btn-quick-load" aria-label="Load scene from local browser storage" disabled>
+          <span>Quick Load</span>
+        </button>
+      </div>
+
+      <div id="scene-confirm" class="confirm-banner" role="alertdialog" aria-labelledby="scene-confirm-text" hidden>
+        <p id="scene-confirm-text">Replace the current scene?</p>
+        <div class="confirm-actions">
+          <button type="button" class="scene-action-btn confirm-replace" id="btn-confirm-replace">Replace</button>
+          <button type="button" class="scene-action-btn" id="btn-confirm-cancel">Cancel</button>
+        </div>
+      </div>
+
+      <p id="scene-status" class="panel-status" role="status" aria-live="polite" hidden></p>
+
+      <div class="settings-divider" aria-hidden="true"></div>
+
+      <div class="settings-header">
+        <span class="settings-title">Experiments</span>
+      </div>
+
+      <div id="preset-list" class="preset-list" role="list" aria-label="Built-in experiment presets"></div>
+    </section>
+
+    <!-- Ephemeral feedback toast -->
+    <div id="status-toast" class="capsule status-toast" role="status" aria-live="polite" hidden></div>
 
     <!-- Compact contextual options for Attract, Repel, Explode, and Connect -->
     <aside id="tool-panel" class="capsule tool-panel" aria-label="Active tool parameters" hidden>
@@ -432,6 +502,7 @@
     </nav>
   </main>
 
+  <script src="scenes.js"></script>
   <script src="sketch.js"></script>
 </body>
 </html>

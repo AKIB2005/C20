@@ -188,6 +188,10 @@ let forceVec = null;          // reused Planck.Vec2 for force/impulse applicatio
 let connectFirstSprite = null;
 const distanceLinks = [];     // { spriteA, spriteB, joint } — stable sprite refs
 
+// Scene persistence UI state
+let pendingSceneLoad = null;  // { scene, label } awaiting confirmation
+let toastTimer = 0;
+
 const launchState = {
   active: false,
   startX: 0,
@@ -809,7 +813,7 @@ function hasLinkBetween(a, b) {
   return false;
 }
 
-function createDistanceLink(spriteA, spriteB) {
+function createDistanceLink(spriteA, spriteB, opts = null) {
   if (world.isLocked()) return null;
   if (!spriteA || !spriteB || spriteA === spriteB) return null;
   if (spriteA.removed || spriteB.removed || !spriteA.body || !spriteB.body) return null;
@@ -817,13 +821,18 @@ function createDistanceLink(spriteA, spriteB) {
   if (distanceLinks.length >= MAX_JOINTS) return null;
   if (hasLinkBetween(spriteA, spriteB)) return null;
 
+  const def = {
+    frequencyHz: opts && Number.isFinite(opts.frequencyHz) ? opts.frequencyHz : JOINT_FREQUENCY_HZ,
+    dampingRatio: opts && Number.isFinite(opts.dampingRatio) ? opts.dampingRatio : JOINT_DAMPING_RATIO,
+    collideConnected: opts && typeof opts.collideConnected === 'boolean' ? opts.collideConnected : true,
+  };
+  if (opts && Number.isFinite(opts.length) && opts.length > 0) {
+    def.length = opts.length;
+  }
+
   const joint = world.createJoint(
     new planck.DistanceJoint(
-      {
-        frequencyHz: JOINT_FREQUENCY_HZ,
-        dampingRatio: JOINT_DAMPING_RATIO,
-        collideConnected: true,
-      },
+      def,
       spriteA.body,
       spriteB.body,
       spriteA.body.getWorldCenter(),
@@ -1647,6 +1656,7 @@ function keyPressed(event) {
   else if (key === 'r' || key === 'R') setToolMode('repel');
   else if (key === 'x' || key === 'X') setToolMode('explode');
   else if (key === 'j' || key === 'J') setToolMode('connect');
+  else if (key === 's' || key === 'S') toggleScenesPanel();
   else if (key === 'p' || key === 'P') togglePause();
   else if (key === '.' || key === '>') stepOnce();
   else if (key === 'c' || key === 'C') clearShapes();
@@ -1655,7 +1665,12 @@ function keyPressed(event) {
     deleteSprite(selectedSprite);
     return false;
   } else if (key === 'Escape') {
+    if (pendingSceneLoad) {
+      cancelPendingSceneLoad();
+      return;
+    }
     closeSettings();
+    closeScenesPanel();
     cancelActiveInteraction();
     connectFirstSprite = null;
     updateConnectHint();
@@ -1674,24 +1689,43 @@ function spawnShape(x, y, initVx, initVy, isSlingshot = false) {
   const sizeScale = W < 500 ? 0.85 : 1;
 
   let s;
+  let shapeKey;
+  let sizeMeta;
   if (shapeMode === 1) {
-    s = new balls.Sprite(x, y, random(26, 52) * sizeScale);
+    const d = random(26, 52) * sizeScale;
+    s = new balls.Sprite(x, y, d);
+    shapeKey = 'circle';
+    sizeMeta = { d };
   } else if (shapeMode === 2) {
     const sz = random(24, 48) * sizeScale;
-    s = new balls.Sprite(x, y, sz, sz * random(0.65, 1.35));
+    const h = sz * random(0.65, 1.35);
+    s = new balls.Sprite(x, y, sz, h);
     s.rotation = random(-20, 20);
+    shapeKey = 'box';
+    sizeMeta = { w: sz, h };
   } else if (shapeMode === 3) {
-    s = new balls.Sprite(x, y, random(30, 52) * sizeScale, 'triangle');
+    const side = random(30, 52) * sizeScale;
+    s = new balls.Sprite(x, y, side, 'triangle');
     s.rotation = random(0, 360);
+    shapeKey = 'triangle';
+    sizeMeta = { side };
   } else if (shapeMode === 4) {
-    s = new balls.Sprite(x, y, random(18, 30) * sizeScale, 'pentagon');
+    const side = random(18, 30) * sizeScale;
+    s = new balls.Sprite(x, y, side, 'pentagon');
     s.rotation = random(0, 360);
+    shapeKey = 'pentagon';
+    sizeMeta = { side };
   } else {
-    s = new balls.Sprite(x, y, random(14, 26) * sizeScale, 'hexagon');
+    const side = random(14, 26) * sizeScale;
+    s = new balls.Sprite(x, y, side, 'hexagon');
     s.rotation = random(0, 360);
+    shapeKey = 'hexagon';
+    sizeMeta = { side };
   }
 
   s._c20Type = SHAPE_NAMES[shapeMode];
+  s._c20Shape = shapeKey;
+  s._c20Size = sizeMeta;
   s._trailCount = 0;
   s._lastFxTime = -1;
   s._launchedUntil = isSlingshot ? (world.physicsTime || 0) + LAUNCH_TRAIL_DURATION_SEC : 0;
@@ -2090,6 +2124,20 @@ function initUI() {
   ui.btnShake = document.getElementById('btn-shake');
   ui.btnSettings = document.getElementById('btn-settings');
   ui.settingsPanel = document.getElementById('settings-panel');
+  ui.btnScenes = document.getElementById('btn-scenes');
+  ui.scenesPanel = document.getElementById('scenes-panel');
+  ui.btnSaveJson = document.getElementById('btn-save-json');
+  ui.btnLoadJson = document.getElementById('btn-load-json');
+  ui.btnQuickSave = document.getElementById('btn-quick-save');
+  ui.btnQuickLoad = document.getElementById('btn-quick-load');
+  ui.sceneFileInput = document.getElementById('scene-file-input');
+  ui.sceneConfirm = document.getElementById('scene-confirm');
+  ui.sceneConfirmText = document.getElementById('scene-confirm-text');
+  ui.btnConfirmReplace = document.getElementById('btn-confirm-replace');
+  ui.btnConfirmCancel = document.getElementById('btn-confirm-cancel');
+  ui.sceneStatus = document.getElementById('scene-status');
+  ui.presetList = document.getElementById('preset-list');
+  ui.statusToast = document.getElementById('status-toast');
   ui.inputGravity = document.getElementById('input-gravity');
   ui.gravityValue = document.getElementById('gravity-value');
   ui.btnResetGravity = document.getElementById('btn-reset-gravity');
@@ -2188,9 +2236,19 @@ function initUI() {
 
   ui.btnSettings?.addEventListener('click', () => {
     const opening = ui.settingsPanel.hidden;
+    if (opening) closeScenesPanel();
     ui.settingsPanel.hidden = !opening;
     ui.btnSettings.setAttribute('aria-expanded', String(opening));
   });
+
+  ui.btnScenes?.addEventListener('click', toggleScenesPanel);
+  ui.btnSaveJson?.addEventListener('click', exportSceneToFile);
+  ui.btnLoadJson?.addEventListener('click', () => ui.sceneFileInput?.click());
+  ui.sceneFileInput?.addEventListener('change', onSceneFileSelected);
+  ui.btnQuickSave?.addEventListener('click', quickSaveScene);
+  ui.btnQuickLoad?.addEventListener('click', quickLoadScene);
+  ui.btnConfirmReplace?.addEventListener('click', confirmPendingSceneLoad);
+  ui.btnConfirmCancel?.addEventListener('click', cancelPendingSceneLoad);
 
   ui.toggleGrid?.addEventListener('change', (e) => {
     showGrid = e.target.checked;
@@ -2202,11 +2260,20 @@ function initUI() {
   });
 
   document.addEventListener('pointerdown', (e) => {
-    if (!ui.settingsPanel || ui.settingsPanel.hidden) return;
-    if (ui.settingsPanel.contains(e.target) || ui.btnSettings.contains(e.target)) return;
-    closeSettings();
+    if (ui.settingsPanel && !ui.settingsPanel.hidden) {
+      if (!ui.settingsPanel.contains(e.target) && !ui.btnSettings.contains(e.target)) {
+        closeSettings();
+      }
+    }
+    if (ui.scenesPanel && !ui.scenesPanel.hidden) {
+      if (!ui.scenesPanel.contains(e.target) && !ui.btnScenes.contains(e.target)) {
+        closeScenesPanel();
+      }
+    }
   });
 
+  renderPresetList();
+  refreshQuickLoadState();
   setActiveMaterial(activeMaterial);
   setGravity(DEFAULT_GRAVITY);
   setForceRadius(forceRadius);
@@ -2225,6 +2292,421 @@ function closeSettings() {
   if (!ui.settingsPanel || ui.settingsPanel.hidden) return;
   ui.settingsPanel.hidden = true;
   ui.btnSettings?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleScenesPanel() {
+  if (!ui.scenesPanel) return;
+  const opening = ui.scenesPanel.hidden;
+  if (opening) {
+    closeSettings();
+    refreshQuickLoadState();
+  } else {
+    cancelPendingSceneLoad();
+  }
+  ui.scenesPanel.hidden = !opening;
+  ui.btnScenes?.setAttribute('aria-expanded', String(opening));
+}
+
+function closeScenesPanel() {
+  if (!ui.scenesPanel || ui.scenesPanel.hidden) return;
+  cancelPendingSceneLoad();
+  ui.scenesPanel.hidden = true;
+  ui.btnScenes?.setAttribute('aria-expanded', 'false');
+}
+
+// ── Scene serialization, validation & restoration ────────────
+function roundVal(n, places = 3) {
+  const f = Math.pow(10, places);
+  return Math.round(n * f) / f;
+}
+
+function serializeCurrentScene(name = 'C20 Scene') {
+  const idBySprite = new Map();
+  const bodies = [];
+  const meter = world.meterSize || 60;
+
+  for (let i = 0; i < balls.length; i++) {
+    const s = balls[i];
+    if (!s || s.removed || !s.body) continue;
+
+    const id = `b${i + 1}`;
+    idBySprite.set(s, id);
+
+    const shapeKey = s._c20Shape || (s.shape === 'circle' ? 'circle' : s.shape === 'box' ? 'box' : 'triangle');
+    let size;
+    if (s._c20Size) {
+      size = { ...s._c20Size };
+    } else if (shapeKey === 'circle') {
+      size = { d: roundVal(s.d, 2) };
+    } else if (shapeKey === 'box') {
+      size = { w: roundVal(s.w, 2), h: roundVal(s.h, 2) };
+    } else {
+      size = { side: roundVal(s.w, 2) };
+    }
+
+    // Round serialized numbers cleanly so output is deterministic and readable
+    for (const k of Object.keys(size)) size[k] = roundVal(size[k], 2);
+
+    const props = getFixtureProps(s);
+    const matKey = s._c20Material in MATERIALS ? s._c20Material : 'wood';
+
+    bodies.push({
+      id,
+      shape: shapeKey,
+      x: roundVal(s.x, 2),
+      y: roundVal(s.y, 2),
+      rotation: roundVal(s.rotation, 2),
+      vx: roundVal(s.vel?.x ?? 0, 3),
+      vy: roundVal(s.vel?.y ?? 0, 3),
+      angularVelocity: roundVal(s.body.getAngularVelocity?.() ?? 0, 3),
+      size,
+      material: matKey,
+      custom: Boolean(s._c20Custom),
+      props: {
+        density: roundVal(props.density, 3),
+        friction: roundVal(props.friction, 3),
+        restitution: roundVal(props.restitution, 3),
+      },
+    });
+  }
+
+  const joints = [];
+  for (let i = 0; i < distanceLinks.length; i++) {
+    const l = distanceLinks[i];
+    const idA = idBySprite.get(l.spriteA);
+    const idB = idBySprite.get(l.spriteB);
+    if (!idA || !idB || !l.joint) continue;
+
+    const lenPx = (l.joint.getLength ? l.joint.getLength() : 0) * meter;
+    const freq = l.joint.getFrequency ? l.joint.getFrequency() : JOINT_FREQUENCY_HZ;
+    const damp = l.joint.getDampingRatio ? l.joint.getDampingRatio() : JOINT_DAMPING_RATIO;
+    const collide = typeof l.joint.getCollideConnected === 'function'
+      ? Boolean(l.joint.getCollideConnected())
+      : true;
+
+    joints.push({
+      a: idA,
+      b: idB,
+      length: roundVal(Math.max(1, lenPx), 2),
+      frequencyHz: roundVal(freq, 2),
+      dampingRatio: roundVal(damp, 2),
+      collideConnected: collide,
+    });
+  }
+
+  return {
+    schemaVersion: SCENE_SCHEMA_VERSION,
+    name,
+    ref: { width: W, height: H },
+    gravity: roundVal(gravityY, 2),
+    bodies,
+    joints,
+  };
+}
+
+function createSpriteFromSceneBody(b, scaleX, scaleY, sizeScale) {
+  const x = b.x * scaleX;
+  const y = b.y * scaleY;
+  let s;
+  let shapeName;
+  let savedSize;
+
+  if (b.shape === 'circle') {
+    const d = constrain(b.size.d * sizeScale, SCENE_BOUNDS.circleMin, SCENE_BOUNDS.circleMax);
+    s = new balls.Sprite(x, y, d);
+    shapeName = 'Circle';
+    savedSize = { d };
+  } else if (b.shape === 'box') {
+    const w = constrain(b.size.w * sizeScale, SCENE_BOUNDS.boxMin, SCENE_BOUNDS.boxMax);
+    const h = constrain(b.size.h * sizeScale, SCENE_BOUNDS.boxMin, SCENE_BOUNDS.boxMax);
+    s = new balls.Sprite(x, y, w, h);
+    shapeName = 'Box';
+    savedSize = { w, h };
+  } else if (b.shape === 'triangle') {
+    const side = constrain(b.size.side * sizeScale, SCENE_BOUNDS.triSideMin, SCENE_BOUNDS.triSideMax);
+    s = new balls.Sprite(x, y, side, 'triangle');
+    shapeName = 'Triangle';
+    savedSize = { side };
+  } else if (b.shape === 'pentagon') {
+    const side = constrain(b.size.side * sizeScale, SCENE_BOUNDS.polySideMin, SCENE_BOUNDS.polySideMax);
+    s = new balls.Sprite(x, y, side, 'pentagon');
+    shapeName = 'Pentagon';
+    savedSize = { side };
+  } else {
+    const side = constrain(b.size.side * sizeScale, SCENE_BOUNDS.polySideMin, SCENE_BOUNDS.polySideMax);
+    s = new balls.Sprite(x, y, side, 'hexagon');
+    shapeName = 'Hexagon';
+    savedSize = { side };
+  }
+
+  s._c20Type = shapeName;
+  s._c20Shape = b.shape;
+  s._c20Size = savedSize;
+  s._trailCount = 0;
+  s._lastFxTime = -1;
+  s._launchedUntil = 0;
+
+  // Apply base material styling and custom/preset fixture properties
+  applyMaterialToSprite(s, b.material);
+  if (b.custom) {
+    applyFixtureProperty(s, 'density', b.props.density);
+    applyFixtureProperty(s, 'friction', b.props.friction);
+    applyFixtureProperty(s, 'restitution', b.props.restitution);
+  } else {
+    // Still honor exact serialized props if within valid range
+    for (let fxt = s.body.getFixtureList(); fxt; fxt = fxt.getNext()) {
+      fxt.setDensity(b.props.density);
+      fxt.setFriction(b.props.friction);
+      fxt.setRestitution(b.props.restitution);
+    }
+    s.body.resetMassData();
+  }
+
+  s.rotation = b.rotation;
+  s.vel.x = b.vx;
+  s.vel.y = b.vy;
+  if (s.body && typeof s.body.setAngularVelocity === 'function') {
+    s.body.setAngularVelocity(b.angularVelocity);
+  }
+  s.sleeping = false;
+  return s;
+}
+
+function applyValidatedScene(scene, displayLabel) {
+  if (world.isLocked()) {
+    setSceneStatus('Physics step in progress. Try loading again.', true);
+    return { ok: false, error: 'World is locked.' };
+  }
+
+  const label = displayLabel || scene.name || 'Scene';
+  const scaleX = W / scene.ref.width;
+  const scaleY = H / scene.ref.height;
+  // Preserve aspect on exact/similar viewports; gently adapt sizes across mobile/desktop
+  const sizeScale = Math.min(scaleX, scaleY);
+  const meter = world.meterSize || 60;
+
+  // Clear current scene only after full validation has already succeeded
+  clearShapes();
+  setGravity(scene.gravity);
+
+  const idToSprite = new Map();
+  for (let i = 0; i < scene.bodies.length; i++) {
+    const b = scene.bodies[i];
+    const s = createSpriteFromSceneBody(b, scaleX, scaleY, sizeScale);
+    idToSprite.set(b.id, s);
+  }
+
+  for (let i = 0; i < scene.joints.length; i++) {
+    const j = scene.joints[i];
+    const sprA = idToSprite.get(j.a);
+    const sprB = idToSprite.get(j.b);
+    if (!sprA || !sprB) continue;
+    const scaledLenM = Math.max(0.1, (j.length * sizeScale) / meter);
+    createDistanceLink(sprA, sprB, {
+      length: scaledLenM,
+      frequencyHz: j.frequencyHz,
+      dampingRatio: j.dampingRatio,
+      collideConnected: j.collideConnected,
+    });
+  }
+
+  updateShapeCountUI(true);
+  updateJointCountUI();
+  const msg = `Loaded "${label}" (${scene.bodies.length} shapes${scene.joints.length ? `, ${scene.joints.length} joints` : ''}).`;
+  setSceneStatus(msg, false);
+  showToast(msg, false);
+  return { ok: true };
+}
+
+function requestLoadScene(raw, label, opts = {}) {
+  const result = validateScene(raw);
+  if (!result.ok) {
+    setSceneStatus(result.error, true);
+    showToast(result.error, true);
+    return result;
+  }
+
+  if (!opts.skipConfirm && balls && balls.length > 0) {
+    pendingSceneLoad = { scene: result.scene, label: label || result.scene.name };
+    if (ui.sceneConfirmText) {
+      ui.sceneConfirmText.textContent = `Replace current scene (${balls.length} shapes) with "${pendingSceneLoad.label}"?`;
+    }
+    if (ui.sceneConfirm) ui.sceneConfirm.hidden = false;
+    ui.btnConfirmReplace?.focus();
+    return { ok: true, pending: true };
+  }
+
+  return applyValidatedScene(result.scene, label);
+}
+
+function confirmPendingSceneLoad() {
+  if (!pendingSceneLoad) return;
+  const { scene, label } = pendingSceneLoad;
+  cancelPendingSceneLoad();
+  applyValidatedScene(scene, label);
+}
+
+function cancelPendingSceneLoad() {
+  pendingSceneLoad = null;
+  if (ui.sceneConfirm) ui.sceneConfirm.hidden = true;
+}
+
+function exportSceneToFile() {
+  try {
+    const data = serializeCurrentScene('C20 Scene');
+    const json = JSON.stringify(data, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'c20-scene.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const msg = `Exported c20-scene.json (${data.bodies.length} shapes).`;
+    setSceneStatus(msg, false);
+    showToast(msg, false);
+  } catch (err) {
+    const msg = 'Failed to export scene JSON.';
+    setSceneStatus(msg, true);
+    showToast(msg, true);
+  }
+}
+
+function onSceneFileSelected(e) {
+  const input = e.target;
+  const file = input?.files?.[0];
+  if (!file) return;
+
+  const isJsonName = file.name.toLowerCase().endsWith('.json');
+  const isJsonMime = !file.type || file.type === 'application/json' || file.type === 'text/json';
+  if (!isJsonName && !isJsonMime) {
+    input.value = '';
+    setSceneStatus('Please select a .json scene file.', true);
+    showToast('Please select a .json scene file.', true);
+    return;
+  }
+
+  if (file.size > MAX_SCENE_FILE_BYTES) {
+    input.value = '';
+    setSceneStatus(`Scene file exceeds ${Math.round(MAX_SCENE_FILE_BYTES / 1024)} KB limit.`, true);
+    showToast('Scene file is too large.', true);
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    input.value = '';
+    let parsed;
+    try {
+      parsed = JSON.parse(String(reader.result));
+    } catch {
+      setSceneStatus('Invalid JSON syntax. Current scene kept.', true);
+      showToast('Invalid JSON file.', true);
+      return;
+    }
+    requestLoadScene(parsed, file.name.replace(/\.json$/i, ''));
+  };
+  reader.onerror = () => {
+    input.value = '';
+    setSceneStatus('Could not read the selected file.', true);
+    showToast('Could not read file.', true);
+  };
+  reader.readAsText(file);
+}
+
+function quickSaveScene() {
+  try {
+    const data = serializeCurrentScene('Quick Save');
+    const json = JSON.stringify(data);
+    if (json.length > MAX_SCENE_FILE_BYTES) {
+      setSceneStatus('Scene exceeds local storage size limit.', true);
+      return;
+    }
+    localStorage.setItem(QUICK_SAVE_KEY, json);
+    refreshQuickLoadState();
+    setSceneStatus(`Saved locally (${data.bodies.length} shapes).`, false);
+    showToast('Quick-saved to browser storage.', false);
+  } catch {
+    setSceneStatus('Local storage is unavailable or full.', true);
+    showToast('Quick Save unavailable.', true);
+  }
+}
+
+function quickLoadScene() {
+  try {
+    const rawText = localStorage.getItem(QUICK_SAVE_KEY);
+    if (!rawText) {
+      setSceneStatus('No local Quick Save found.', true);
+      return;
+    }
+    if (rawText.length > MAX_SCENE_FILE_BYTES) {
+      setSceneStatus('Saved scene exceeds size limit.', true);
+      return;
+    }
+    const parsed = JSON.parse(rawText);
+    requestLoadScene(parsed, 'Quick Save');
+  } catch {
+    setSceneStatus('Could not load local Quick Save.', true);
+    showToast('Quick Load failed.', true);
+  }
+}
+
+function refreshQuickLoadState() {
+  if (!ui.btnQuickLoad) return;
+  let exists = false;
+  try {
+    exists = Boolean(localStorage.getItem(QUICK_SAVE_KEY));
+  } catch {
+    exists = false;
+  }
+  ui.btnQuickLoad.disabled = !exists;
+}
+
+function renderPresetList() {
+  if (!ui.presetList || typeof EXPERIMENT_PRESETS === 'undefined') return;
+  ui.presetList.textContent = '';
+
+  for (const preset of EXPERIMENT_PRESETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'preset-item';
+    btn.setAttribute('role', 'listitem');
+    btn.dataset.preset = preset.id;
+
+    const title = document.createElement('span');
+    title.className = 'preset-title';
+    title.textContent = preset.title;
+
+    const desc = document.createElement('span');
+    desc.className = 'preset-desc';
+    desc.textContent = preset.description;
+
+    btn.appendChild(title);
+    btn.appendChild(desc);
+    btn.addEventListener('click', () => requestLoadScene(preset.scene, preset.title));
+    ui.presetList.appendChild(btn);
+  }
+}
+
+function setSceneStatus(msg, isError) {
+  if (!ui.sceneStatus) return;
+  ui.sceneStatus.textContent = msg;
+  ui.sceneStatus.classList.toggle('is-error', Boolean(isError));
+  ui.sceneStatus.hidden = !msg;
+}
+
+function showToast(msg, isError) {
+  if (!ui.statusToast) return;
+  ui.statusToast.textContent = msg;
+  ui.statusToast.classList.toggle('is-error', Boolean(isError));
+  ui.statusToast.hidden = false;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    ui.statusToast.hidden = true;
+    toastTimer = 0;
+  }, 2800);
 }
 
 function updateShapeCountUI(force = false) {
