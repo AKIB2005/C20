@@ -2,11 +2,13 @@
 
 An interactive, responsive 2D physics sandbox built with [p5.js](https://p5js.org/), [p5.play](https://p5play.org/), and [Planck.js](https://piqnt.com/planck.js/).
 
-## Project Background
+## About C20
 
-C20 originally started as a small physics playground built with p5.js and p5.play. The project is being gradually improved into a more interactive, responsive physics sandbox.
+C20 is a browser-based 2D physics playground built with JavaScript, p5.js, p5.play, and Planck.js.
 
-q5.js is a newer alternative in the creative-coding ecosystem, with its own game-development tooling. C20 currently retains its verified p5.js and p5.play implementation for compatibility and stability.
+It allows users to create geometric objects and observe their interactions with gravity, collisions, and static obstacles.
+
+The project began as a small p5.js experiment and has since been expanded with responsive controls and additional sandbox functionality.
 
 ## Controls
 
@@ -40,11 +42,15 @@ C20/
 └── README.md     # Project documentation
 ```
 
-## Built With
+## Technology
 
-- [p5.js v1.11.4](https://p5js.org/) — Creative coding library
-- [p5.play v3.31.0](https://p5play.org/) — Game library built on top of p5.js
-- [Planck.js v1.4.2](https://piqnt.com/planck.js/) — 2D physics engine (Box2D port required by p5.play v3)
+- **JavaScript:** Application logic and interactions
+- **p5.js:** Canvas rendering and animation (`v1.11.4`)
+- **p5.play:** Sprite management and physics integration (`v3.31.0`)
+- **Planck.js:** 2D rigid-body physics simulation (`v1.4.2`)
+- **HTML/CSS:** Interface and responsive layout
+
+The application runs in the browser without a build step.
 
 ## Live Demo
 
