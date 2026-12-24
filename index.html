@@ -42,6 +42,13 @@
         <span class="status-badge" id="pause-badge" hidden>Paused</span>
       </div>
 
+      <!-- Slow-motion speed preset pill (inline on desktop, stacked below top bar on narrow viewports) -->
+      <div class="capsule speed-capsule" role="group" aria-label="Simulation speed">
+        <button type="button" class="speed-btn" data-speed="0.25" aria-label="Quarter speed (0.25x)" aria-pressed="false">0.25×</button>
+        <button type="button" class="speed-btn" data-speed="0.5" aria-label="Half speed (0.5x)" aria-pressed="false">0.5×</button>
+        <button type="button" class="speed-btn is-active" data-speed="1" aria-label="Normal speed (1x)" aria-pressed="true">1×</button>
+      </div>
+
       <div class="capsule action-capsule" role="group" aria-label="Playback and workspace actions">
         <button type="button" class="icon-btn" id="btn-pause" aria-label="Pause simulation" aria-pressed="false" title="Pause (P)">
           <svg class="icon-pause" viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
@@ -52,6 +59,14 @@
             <path d="M6 4.2a1 1 0 0 1 1.52-.85l8.1 5.15a1 1 0 0 1 0 1.7l-8.1 5.15A1 1 0 0 1 6 14.5V4.2z" />
           </svg>
           <span class="btn-label" id="pause-label">Pause</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-step" aria-label="Step forward one physics frame" title="Pause first to step" disabled>
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M5 4.4a.9.9 0 0 1 1.38-.76l6.75 4.6a.9.9 0 0 1 0 1.52l-6.75 4.6A.9.9 0 0 1 5 13.6V4.4z" transform="translate(0 1)" />
+            <rect x="14" y="4.5" width="2" height="11" rx="0.8" />
+          </svg>
+          <span class="btn-label">Step</span>
         </button>
 
         <button type="button" class="icon-btn btn-clear" id="btn-clear" aria-label="Clear all shapes" title="Clear shapes (C)">
@@ -74,6 +89,31 @@
       </div>
     </header>
 
+    <!-- Compact selected-object inspector -->
+    <aside id="object-inspector" class="capsule object-inspector" aria-label="Selected object details" hidden>
+      <div class="inspector-head">
+        <span class="inspector-swatch" id="inspector-swatch" aria-hidden="true"></span>
+        <span class="inspector-type" id="inspector-type">Circle</span>
+        <button type="button" class="inspector-close" id="btn-deselect" aria-label="Deselect shape" title="Deselect (Esc)">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+      <dl class="inspector-stats">
+        <div class="stat-row"><dt>Mass</dt><dd id="inspector-mass">0.00</dd></div>
+        <div class="stat-row"><dt>Speed</dt><dd id="inspector-speed">0.00</dd></div>
+      </dl>
+      <button type="button" class="inspector-delete" id="btn-delete-selected" aria-label="Delete selected shape" title="Delete (Del)">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.5 6h11" />
+          <path d="M7.5 6V4.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V6" />
+          <path d="M6 6l.7 9.1a1.4 1.4 0 0 0 1.4 1.3h3.8a1.4 1.4 0 0 0 1.4-1.3L14 6" />
+        </svg>
+        <span>Delete</span>
+      </button>
+    </aside>
+
     <!-- Minimal settings popover -->
     <section id="settings-panel" class="capsule settings-panel" aria-label="Display settings" hidden>
       <div class="settings-header">
@@ -95,34 +135,41 @@
       <div class="settings-divider" aria-hidden="true"></div>
 
       <div class="shortcuts-list" aria-label="Keyboard shortcuts">
-        <div class="shortcut-row"><span>Circle, Box, Triangle</span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></div>
+        <div class="shortcut-row"><span>Circle, Box, Triangle</span><span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></div>
+        <div class="shortcut-row"><span>Slingshot launch</span><kbd>L</kbd></div>
+        <div class="shortcut-row"><span>Grab &amp; throw</span><kbd>G</kbd></div>
+        <div class="shortcut-row"><span>Select object</span><kbd>V</kbd></div>
+        <div class="shortcut-row"><span>Erase object</span><kbd>E</kbd></div>
         <div class="shortcut-row"><span>Shake shapes</span><kbd>Space</kbd></div>
         <div class="shortcut-row"><span>Pause / Resume</span><kbd>P</kbd></div>
+        <div class="shortcut-row"><span>Step (while paused)</span><kbd>.</kbd></div>
+        <div class="shortcut-row"><span>Delete selected</span><kbd>Del</kbd></div>
         <div class="shortcut-row"><span>Clear shapes</span><kbd>C</kbd></div>
+        <div class="shortcut-row"><span>Close / Deselect</span><kbd>Esc</kbd></div>
       </div>
     </section>
 
     <!-- Bottom floating tool dock -->
-    <nav class="bottom-dock" aria-label="Shape and action tools">
+    <nav class="bottom-dock" aria-label="Shape and interaction tools">
       <div class="capsule dock-capsule" role="toolbar" aria-label="Physics tools">
-        <button type="button" class="tool-btn is-active" data-shape="1" aria-label="Circle tool" aria-pressed="true" title="Circle (1)">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <button type="button" class="tool-btn is-active" data-shape="1" aria-label="Circle shape" aria-pressed="true" title="Circle (1)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <circle cx="10" cy="10" r="6" />
           </svg>
           <span class="tool-label">Circle</span>
           <kbd class="tool-key">1</kbd>
         </button>
 
-        <button type="button" class="tool-btn" data-shape="2" aria-label="Box tool" aria-pressed="false" title="Box (2)">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <button type="button" class="tool-btn" data-shape="2" aria-label="Box shape" aria-pressed="false" title="Box (2)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
             <rect x="4.5" y="4.5" width="11" height="11" rx="1.6" />
           </svg>
           <span class="tool-label">Box</span>
           <kbd class="tool-key">2</kbd>
         </button>
 
-        <button type="button" class="tool-btn" data-shape="3" aria-label="Triangle tool" aria-pressed="false" title="Triangle (3)">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <button type="button" class="tool-btn" data-shape="3" aria-label="Triangle shape" aria-pressed="false" title="Triangle (3)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
             <polygon points="10,4 16.2,15.2 3.8,15.2" />
           </svg>
           <span class="tool-label">Triangle</span>
@@ -131,8 +178,48 @@
 
         <span class="divider" aria-hidden="true"></span>
 
+        <button type="button" class="tool-btn" data-mode="launch" aria-label="Slingshot launch tool" aria-pressed="false" title="Pull back to aim and launch (L)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 15L14.5 5.5" />
+            <path d="M8.5 5.5h6v6" />
+            <circle cx="5" cy="15" r="1.6" fill="currentColor" stroke="none" />
+          </svg>
+          <span class="tool-label">Launch</span>
+          <kbd class="tool-key">L</kbd>
+        </button>
+
+        <button type="button" class="tool-btn" data-mode="grab" aria-label="Grab and throw tool" aria-pressed="false" title="Grab and throw (G)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 10V5.6a1.1 1.1 0 0 1 2.2 0V9" />
+            <path d="M9.2 9V4.8a1.1 1.1 0 0 1 2.2 0V9" />
+            <path d="M11.4 9V5.8a1.1 1.1 0 0 1 2.2 0V10" />
+            <path d="M13.6 10V7.6a1.1 1.1 0 0 1 2.1.3V12a4.6 4.6 0 0 1-4.6 4.6H9.8A4.2 4.2 0 0 1 6 14.2L4.3 11a1.15 1.15 0 0 1 1.9-1.25L7 10.7" />
+          </svg>
+          <span class="tool-label">Grab</span>
+          <kbd class="tool-key">G</kbd>
+        </button>
+
+        <button type="button" class="tool-btn" data-mode="select" aria-label="Select object tool" aria-pressed="false" title="Select object (V)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 3.6l10.2 7.2-4.6.8-2.2 4.2L5 3.6z" />
+          </svg>
+          <span class="tool-label">Select</span>
+          <kbd class="tool-key">V</kbd>
+        </button>
+
+        <button type="button" class="tool-btn" data-mode="erase" aria-label="Erase object tool" aria-pressed="false" title="Erase individual shapes (E)">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M11.8 4.4l3.8 3.8a1.4 1.4 0 0 1 0 2l-5.3 5.3H6.2l-2.3-2.3a1.4 1.4 0 0 1 0-2l5.9-6.8a1.4 1.4 0 0 1 2 0z" />
+            <path d="M7.2 9.4l4.1 4.1" />
+          </svg>
+          <span class="tool-label">Erase</span>
+          <kbd class="tool-key">E</kbd>
+        </button>
+
+        <span class="divider" aria-hidden="true"></span>
+
         <button type="button" class="tool-btn tool-action" id="btn-shake" aria-label="Shake all shapes" title="Shake (Space)">
-          <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M10 15V5" />
             <path d="M6.2 8.8L10 5l3.8 3.8" />
             <path d="M4.2 12.2l-1.4 1.4M15.8 12.2l1.4 1.4" />
