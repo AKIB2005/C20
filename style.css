@@ -100,6 +100,16 @@ body.mode-erase #canvas-container canvas {
   cursor: cell;
 }
 
+body.mode-attract #canvas-container canvas,
+body.mode-repel #canvas-container canvas,
+body.mode-explode #canvas-container canvas {
+  cursor: crosshair;
+}
+
+body.mode-connect #canvas-container canvas {
+  cursor: pointer;
+}
+
 /* ── Empty-state prompt ────────────────────────────── */
 #empty-hint {
   position: fixed;
@@ -360,21 +370,87 @@ body.mode-erase #canvas-container canvas {
   background: var(--danger-bg);
 }
 
-/* ── Material selector pill ────────────────────────── */
-.material-bar {
+/* ── Secondary bar: materials + forces/constraints ─── */
+.secondary-bar {
   position: fixed;
   bottom: calc(var(--edge-bottom) + 58px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 10;
   pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   max-width: calc(100vw - var(--edge-left) - var(--edge-right));
 }
 
-.material-capsule {
+.material-capsule,
+.forces-capsule {
   gap: 2px;
   padding: 4px;
   border-radius: 12px;
+}
+
+.mode-pill {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 0.75rem;
+  border-radius: 8px;
+  gap: 5px;
+}
+
+.tool-btn[data-mode="repel"].is-active,
+.tool-btn[data-mode="explode"].is-active {
+  background: rgba(242, 132, 140, 0.14);
+  border-color: rgba(242, 132, 140, 0.48);
+}
+
+.tool-btn[data-mode="repel"].is-active svg,
+.tool-btn[data-mode="explode"].is-active svg {
+  color: var(--danger-hover);
+}
+
+.tool-btn[data-mode="connect"].is-active {
+  background: rgba(105, 219, 124, 0.14);
+  border-color: rgba(105, 219, 124, 0.48);
+}
+
+.tool-btn[data-mode="connect"].is-active svg {
+  color: #69db7c;
+}
+
+/* ── Contextual active-tool options panel ──────────── */
+.tool-panel {
+  position: fixed;
+  left: var(--edge-left);
+  bottom: calc(var(--edge-bottom) + 104px);
+  z-index: 15;
+  width: 224px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface-popover);
+}
+
+.panel-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tool-panel-meta {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-panel-hint {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .mat-btn {
@@ -795,10 +871,33 @@ body.hide-hints .tool-key {
     padding: 4px;
   }
 
-  .tool-btn {
+  .dock-capsule .tool-btn {
     width: 38px;
     height: 44px;
     padding: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .secondary-bar {
+    flex-direction: column-reverse;
+    gap: 6px;
+    bottom: calc(var(--edge-bottom) + 56px);
+  }
+
+  .mode-pill {
+    height: 30px;
+    width: auto;
+    padding: 0 9px;
+    font-size: 0.73rem;
+  }
+
+  .tool-panel {
+    bottom: calc(var(--edge-bottom) + 144px);
+  }
+
+  #empty-hint {
+    bottom: calc(var(--edge-bottom) + 144px);
   }
 }
 
@@ -840,26 +939,38 @@ body.hide-hints .tool-key {
     gap: 5px;
   }
 
+  .mode-pill {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 0.71rem;
+    gap: 4px;
+  }
+
   .dock-capsule {
     gap: 1px;
     padding: 4px;
   }
 
-  .tool-btn {
+  .tool-btn:not(.mode-pill) {
     width: 32px;
     height: 44px;
   }
 
   .object-inspector {
     width: min(224px, calc(100vw - var(--edge-left) - var(--edge-right)));
-    bottom: calc(var(--edge-bottom) + 98px);
-    max-height: calc(100dvh - 190px);
+    bottom: calc(var(--edge-bottom) + 142px);
+    max-height: calc(100dvh - 230px);
     overflow-y: auto;
+  }
+
+  .tool-panel {
+    width: min(224px, calc(100vw - var(--edge-left) - var(--edge-right)));
+    bottom: calc(var(--edge-bottom) + 142px);
   }
 
   #empty-hint {
     font-size: 0.78rem;
-    bottom: calc(var(--edge-bottom) + 100px);
+    bottom: calc(var(--edge-bottom) + 144px);
   }
 }
 

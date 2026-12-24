@@ -1,11 +1,12 @@
 // ─────────────────────────────────────────────────────────────
 //  C20  –  p5.play v3 + Planck.js Physics Lab
-//  Phase 5: Pooled collision particles, bounded motion trails,
-//           interaction feedback, and effects settings
+//  Phase 6: Attract/Repel forces, Explosion impulses, and
+//           Planck.js DistanceJoint connections
 // ─────────────────────────────────────────────────────────────
 
 // ── Config & constants ───────────────────────────────────────
 const MAX_SHAPES = 80;
+const MAX_JOINTS = 40;
 const WALL_THICKNESS = 36;
 const DEFAULT_GRAVITY = 10;
 const GRAVITY_MIN = 0;
@@ -16,6 +17,24 @@ const MAX_THROW_SPEED = 24;
 const LAUNCH_DRAG_THRESHOLD = 6;
 const INSPECTOR_INTERVAL_MS = 120;
 const PRESET_EPSILON = 0.001;
+
+// Force field & explosion limits (bounded for simulation stability)
+const FORCE_RADIUS_MIN = 80;
+const FORCE_RADIUS_MAX = 360;
+const FORCE_STRENGTH_MIN = 10;
+const FORCE_STRENGTH_MAX = 120;
+const MAX_FORCE_PER_BODY = 85;
+const MAX_FIELD_SPEED = 24;
+
+const EXPLODE_RADIUS_MIN = 80;
+const EXPLODE_RADIUS_MAX = 400;
+const EXPLODE_STRENGTH_MIN = 5;
+const EXPLODE_STRENGTH_MAX = 40;
+const MAX_EXPLOSION_DV = 22;
+
+// Distance joint parameters (Planck.js v1.4.2 uses frequencyHz & dampingRatio)
+const JOINT_FREQUENCY_HZ = 5;
+const JOINT_DAMPING_RATIO = 0.7;
 
 // Visual effect pool capacities (allocated once at startup)
 const MAX_PARTICLES_POOL = 160;
@@ -149,6 +168,26 @@ let hoverSprite = null;
 let grabbedSprite = null;
 let grabJoint = null;
 
+// Force field, explosion & distance joint state
+let forceRadius = 190;
+let forceStrength = 55;
+let explodeRadius = 220;
+let explodeStrength = 20;
+
+const fieldState = {
+  active: false,
+  mode: 'attract',
+  x: 0,
+  y: 0,
+  hoverX: 0,
+  hoverY: 0,
+  hasHover: false,
+};
+
+let forceVec = null;          // reused Planck.Vec2 for force/impulse application
+let connectFirstSprite = null;
+const distanceLinks = [];     // { spriteA, spriteB, joint } — stable sprite refs
+
 const launchState = {
   active: false,
   startX: 0,
@@ -201,6 +240,11 @@ function setup() {
 function draw() {
   image(bgGfx, 0, 0, W, H);
 
+  // Apply continuous Attract/Repel forces only while simulation is running
+  if (fieldState.active && !isPaused) {
+    applyForceField(fieldState.mode, fieldState.x, fieldState.y);
+  }
+
   // Advance visual-only systems strictly when simulation time progresses
   const pt = world.physicsTime || 0;
   const simDt = pt - lastPhysicsTime;
@@ -215,6 +259,8 @@ function draw() {
 
   allSprites.draw();
 
+  if (distanceLinks.length > 0) drawDistanceLinks();
+
   if (effectsEnabled) {
     drawParticles();
     drawRings();
@@ -226,9 +272,7 @@ function draw() {
   for (let i = balls.length - 1; i >= 0; i--) {
     const s = balls[i];
     if (s.y > H + 80) {
-      if (s === grabbedSprite) releaseGrab(false);
-      if (s === selectedSprite) deselectSprite();
-      if (s === hoverSprite) hoverSprite = null;
+      cleanupSpriteRefs(s);
       s.remove();
     }
   }
@@ -627,22 +671,360 @@ function clearAllTrails() {
   }
 }
 
-// ── Overlays (hover, selection outline, grab tether, slingshot aim) ─
+// ── Forces (Attract / Repel), Explosion & Distance Joints ────
+function applyForceField(mode, targetX, targetY) {
+  if (!balls || balls.length === 0 || world.isLocked()) return;
+  if (!forceVec) forceVec = new planck.Vec2(0, 0);
+
+  const isAttract = mode === 'attract';
+  const radius = forceRadius;
+  const radiusSq = radius * radius;
+  const dir = isAttract ? 1 : -1;
+  const modeGain = isAttract ? 1 : 1.15;
+
+  for (let i = 0; i < balls.length; i++) {
+    const s = balls[i];
+    if (!s || s.removed || !s.body || !s.body.isDynamic()) continue;
+
+    const dx = targetX - s.x;
+    const dy = targetY - s.y;
+    const distSq = dx * dx + dy * dy;
+    if (distSq > radiusSq) continue;
+
+    const dist = Math.sqrt(distSq);
+    if (dist < 1 && isAttract) continue;
+
+    // Avoid division by zero at the cursor center with softened denominator
+    const softDist = Math.max(dist, 24);
+    const invLen = dist > 0.001 ? 1 / dist : 0;
+    const nx = dist > 0.001 ? dx * invLen : Math.cos(i * 2.39996);
+    const ny = dist > 0.001 ? dy * invLen : Math.sin(i * 2.39996);
+
+    const t = 1 - dist / radius;
+    const falloff = t * t * (isAttract ? Math.min(1, dist / softDist + 0.15) : 1);
+    const massFactor = Math.max(0.5, Math.min(s.mass || 1, 3));
+    const mag = Math.min(MAX_FORCE_PER_BODY, forceStrength * 0.45 * modeGain * falloff * massFactor);
+
+    forceVec.x = nx * mag * dir;
+    forceVec.y = ny * mag * dir;
+    s.body.applyForceToCenter(forceVec, true);
+
+    // Clamp extreme velocities so continuous force fields remain stable
+    const spd = Math.hypot(s.vel.x, s.vel.y);
+    if (spd > MAX_FIELD_SPEED) {
+      const k = MAX_FIELD_SPEED / spd;
+      s.vel.x *= k;
+      s.vel.y *= k;
+    }
+  }
+}
+
+function triggerExplosion(cx, cy) {
+  // Respect pause semantics: do not apply hidden impulses while simulation is paused
+  if (isPaused || !balls || world.isLocked()) return 0;
+  if (!forceVec) forceVec = new planck.Vec2(0, 0);
+
+  const radius = explodeRadius;
+  const radiusSq = radius * radius;
+  const pt = world.physicsTime || 0;
+  let affected = 0;
+
+  for (let i = 0; i < balls.length; i++) {
+    const s = balls[i];
+    if (!s || s.removed || !s.body || !s.body.isDynamic()) continue;
+
+    const dx = s.x - cx;
+    const dy = s.y - cy;
+    const distSq = dx * dx + dy * dy;
+    if (distSq > radiusSq) continue;
+
+    const dist = Math.sqrt(distSq);
+    let nx;
+    let ny;
+    if (dist < 0.01) {
+      // Deterministic outward spread if body sits exactly at blast center
+      const a = i * 2.39996;
+      nx = Math.cos(a);
+      ny = Math.sin(a);
+    } else {
+      nx = dx / dist;
+      ny = dy / dist;
+    }
+
+    const falloff = 1 - dist / radius;
+    const gain = 0.25 + 0.75 * falloff;
+    const mass = s.body.getMass() || 1;
+    // Scale impulse relative to mass with a velocity-delta cap to prevent tunneling.
+    // Planck.js applies linear impulse directly as deltaV = impulse / mass.
+    const dv = Math.min(MAX_EXPLOSION_DV, (explodeStrength * 0.55 * gain) / Math.max(0.55, Math.sqrt(mass)));
+    const imp = dv * mass;
+
+    forceVec.x = nx * imp;
+    forceVec.y = ny * imp - (0.08 * mass * gain);
+    s.body.applyLinearImpulse(forceVec, s.body.getWorldCenter(), true);
+    s._launchedUntil = pt + 0.9;
+    affected++;
+  }
+
+  // Restrained pooled shockwave + radial flecks (respects Effects toggle & reduced motion)
+  if (effectsEnabled) {
+    emitRing(cx, cy, 12, radius * 0.9, [255, 209, 102], 0.34);
+    emitExplosionBurst(cx, cy);
+  }
+
+  return affected;
+}
+
+function emitExplosionBurst(cx, cy) {
+  const tier = EFFECT_QUALITY[effectQuality];
+  const count = Math.min(tier.perImpact * 2, tier.maxParticles - activeParticles);
+  for (let i = 0; i < count; i++) {
+    const p = nextParticleSlot();
+    if (!p) break;
+    const a = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+    const spd = 80 + Math.random() * 140;
+    p.active = true;
+    p.x = cx;
+    p.y = cy;
+    p.vx = Math.cos(a) * spd;
+    p.vy = Math.sin(a) * spd;
+    p.age = 0;
+    p.life = 0.22 + Math.random() * 0.2;
+    p.size = 1.8;
+    p.r = 255;
+    p.g = 212;
+    p.b = 132;
+    p.spark = true;
+    activeParticles++;
+  }
+}
+
+function hasLinkBetween(a, b) {
+  for (let i = 0; i < distanceLinks.length; i++) {
+    const l = distanceLinks[i];
+    if ((l.spriteA === a && l.spriteB === b) || (l.spriteA === b && l.spriteB === a)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createDistanceLink(spriteA, spriteB) {
+  if (world.isLocked()) return null;
+  if (!spriteA || !spriteB || spriteA === spriteB) return null;
+  if (spriteA.removed || spriteB.removed || !spriteA.body || !spriteB.body) return null;
+  if (!spriteA.body.isDynamic() || !spriteB.body.isDynamic()) return null;
+  if (distanceLinks.length >= MAX_JOINTS) return null;
+  if (hasLinkBetween(spriteA, spriteB)) return null;
+
+  const joint = world.createJoint(
+    new planck.DistanceJoint(
+      {
+        frequencyHz: JOINT_FREQUENCY_HZ,
+        dampingRatio: JOINT_DAMPING_RATIO,
+        collideConnected: true,
+      },
+      spriteA.body,
+      spriteB.body,
+      spriteA.body.getWorldCenter(),
+      spriteB.body.getWorldCenter()
+    )
+  );
+
+  const link = { spriteA, spriteB, joint };
+  distanceLinks.push(link);
+  spriteA.sleeping = false;
+  spriteB.sleeping = false;
+  updateJointCountUI();
+  return link;
+}
+
+function removeLinksForSprite(sprite) {
+  if (!sprite || distanceLinks.length === 0 || world.isLocked()) return;
+  let removed = false;
+  for (let i = distanceLinks.length - 1; i >= 0; i--) {
+    const l = distanceLinks[i];
+    if (l.spriteA === sprite || l.spriteB === sprite) {
+      try { world.destroyJoint(l.joint); } catch {}
+      distanceLinks.splice(i, 1);
+      removed = true;
+    }
+  }
+  if (removed) updateJointCountUI();
+}
+
+function clearAllLinks() {
+  if (world.isLocked()) return;
+  for (let i = distanceLinks.length - 1; i >= 0; i--) {
+    try { world.destroyJoint(distanceLinks[i].joint); } catch {}
+  }
+  distanceLinks.length = 0;
+  connectFirstSprite = null;
+  updateConnectHint();
+  updateJointCountUI();
+}
+
+function rescaleLinksAfterResize() {
+  if (distanceLinks.length === 0) return;
+  const meter = world.meterSize || 60;
+  const maxLen = Math.max(W, H) / meter;
+  for (let i = distanceLinks.length - 1; i >= 0; i--) {
+    const l = distanceLinks[i];
+    if (!l.spriteA || !l.spriteB || l.spriteA.removed || l.spriteB.removed || !l.joint) {
+      try { if (l.joint && !world.isLocked()) world.destroyJoint(l.joint); } catch {}
+      distanceLinks.splice(i, 1);
+      continue;
+    }
+    const distM = Math.hypot(l.spriteB.x - l.spriteA.x, l.spriteB.y - l.spriteA.y) / meter;
+    if (typeof l.joint.setLength === 'function') {
+      l.joint.setLength(constrain(distM, 0.25, maxLen));
+    }
+  }
+  updateJointCountUI();
+}
+
+function cleanupSpriteRefs(s) {
+  if (!s) return;
+  if (s === grabbedSprite) releaseGrab(false);
+  if (s === selectedSprite) deselectSprite();
+  if (s === hoverSprite) hoverSprite = null;
+  if (s === connectFirstSprite) {
+    connectFirstSprite = null;
+    updateConnectHint();
+  }
+  removeLinksForSprite(s);
+}
+
+function drawDistanceLinks() {
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  for (let i = 0; i < distanceLinks.length; i++) {
+    const l = distanceLinks[i];
+    if (!l.spriteA || !l.spriteB || l.spriteA.removed || l.spriteB.removed) continue;
+    const ax = l.spriteA.x;
+    const ay = l.spriteA.y;
+    const bx = l.spriteB.x;
+    const by = l.spriteB.y;
+
+    // Dark outer casing + bright inner rod for visibility over any material
+    ctx.strokeStyle = 'rgba(7, 8, 12, 0.65)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(210, 224, 248, 0.88)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+
+    ctx.fillStyle = '#0c101b';
+    ctx.beginPath();
+    ctx.arc(ax, ay, 3.2, 0, Math.PI * 2);
+    ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#69db7c';
+    ctx.beginPath();
+    ctx.arc(ax, ay, 1.8, 0, Math.PI * 2);
+    ctx.arc(bx, by, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// ── Overlays (hover, selection, force field, connect preview, slingshot) ─
 function drawOverlays() {
-  // Subtle hover outline for pointer manipulation tools
   if (
     hoverSprite &&
     !hoverSprite.removed &&
     hoverSprite !== selectedSprite &&
     hoverSprite !== grabbedSprite &&
-    (toolMode === 'grab' || toolMode === 'select' || toolMode === 'erase')
+    hoverSprite !== connectFirstSprite &&
+    (toolMode === 'grab' || toolMode === 'select' || toolMode === 'erase' || toolMode === 'connect')
   ) {
-    const hoverColor = toolMode === 'erase' ? [242, 132, 140, 155] : [143, 168, 255, 130];
+    let hoverColor = [143, 168, 255, 130];
+    if (toolMode === 'erase') hoverColor = [242, 132, 140, 155];
+    else if (toolMode === 'connect') hoverColor = [105, 219, 124, 150];
     drawShapeOutline(hoverSprite, 4, 1.5, hoverColor);
+  }
+
+  if (connectFirstSprite && !connectFirstSprite.removed && toolMode === 'connect') {
+    drawShapeOutline(connectFirstSprite, 5, 2.1, [105, 219, 124, 235]);
+    if (fieldState.hasHover) {
+      const ctx = drawingContext;
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(105, 219, 124, 0.75)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(connectFirstSprite.x, connectFirstSprite.y);
+      ctx.lineTo(fieldState.hoverX, fieldState.hoverY);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   if (selectedSprite && !selectedSprite.removed) {
     drawShapeOutline(selectedSprite, 4, 2, [143, 168, 255, 235]);
+  }
+
+  // Attract / Repel / Explode radius indicators
+  if (toolMode === 'attract' || toolMode === 'repel') {
+    const showAt = fieldState.active ? fieldState : (fieldState.hasHover ? { x: fieldState.hoverX, y: fieldState.hoverY } : null);
+    if (showAt) {
+      const isAttract = toolMode === 'attract';
+      const active = fieldState.active;
+      const rgb = isAttract ? [143, 168, 255] : [242, 132, 140];
+      const ctx = drawingContext;
+      ctx.save();
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${active ? 0.55 : 0.28})`;
+      ctx.lineWidth = active ? 1.6 : 1.1;
+      ctx.beginPath();
+      ctx.arc(showAt.x, showAt.y, forceRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Subtle directional ticks when active (and reduced motion not set)
+      if (active && !prefersReducedMotion) {
+        const inner = isAttract ? forceRadius * 0.28 : forceRadius * 0.18;
+        const outer = isAttract ? forceRadius * 0.56 : forceRadius * 0.46;
+        ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.45)`;
+        ctx.lineWidth = 1.4;
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          const c = Math.cos(a);
+          const s = Math.sin(a);
+          ctx.beginPath();
+          ctx.moveTo(showAt.x + c * inner, showAt.y + s * inner);
+          ctx.lineTo(showAt.x + c * outer, showAt.y + s * outer);
+          ctx.stroke();
+        }
+      }
+
+      ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${active ? 0.85 : 0.45})`;
+      ctx.beginPath();
+      ctx.arc(showAt.x, showAt.y, active ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (toolMode === 'explode' && fieldState.hasHover) {
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(fieldState.hoverX, fieldState.hoverY, explodeRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   if (grabbedSprite && !grabbedSprite.removed && grabJoint) {
@@ -782,6 +1164,7 @@ function windowResized() {
     // Reposition bodies and rebuild walls/backdrop BEFORE resizeCanvas(),
     // because p5.js triggers a synchronous redraw() inside resizeCanvas().
     repositionBodies(oldW, oldH, W, H);
+    rescaleLinksAfterResize();
     rebuildWalls();
     rebuildBackground();
     resizeCanvas(W, H);
@@ -810,7 +1193,10 @@ function initPointerEvents() {
   el.addEventListener('pointermove', onPointerMove);
   el.addEventListener('pointerup', onPointerUp);
   el.addEventListener('pointercancel', onPointerCancel);
-  el.addEventListener('pointerleave', () => { hoverSprite = null; });
+  el.addEventListener('pointerleave', () => {
+    hoverSprite = null;
+    fieldState.hasHover = false;
+  });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
 
   window.addEventListener('blur', cancelActiveInteraction);
@@ -874,15 +1260,66 @@ function onPointerDown(e) {
       emitRing(hit.x, hit.y, 10, 32, mat.fxRgb, 0.22);
       deleteSprite(hit);
     }
+    return;
+  }
+
+  if (toolMode === 'attract' || toolMode === 'repel') {
+    activePointerId = e.pointerId;
+    safeSetCapture(e.pointerId);
+    fieldState.active = true;
+    fieldState.mode = toolMode;
+    fieldState.x = pt.x;
+    fieldState.y = pt.y;
+    fieldState.hoverX = pt.x;
+    fieldState.hoverY = pt.y;
+    fieldState.hasHover = true;
+    return;
+  }
+
+  if (toolMode === 'explode') {
+    triggerExplosion(pt.x, pt.y);
+    return;
+  }
+
+  if (toolMode === 'connect') {
+    const hit = pickDynamicSprite(pt.x, pt.y);
+    if (!hit) {
+      connectFirstSprite = null;
+      updateConnectHint();
+      return;
+    }
+    if (!connectFirstSprite || connectFirstSprite.removed) {
+      connectFirstSprite = hit;
+      updateConnectHint();
+      return;
+    }
+    if (connectFirstSprite === hit) {
+      // Clicking the same body cancels pending selection (no self-connection)
+      connectFirstSprite = null;
+      updateConnectHint();
+      return;
+    }
+    const created = createDistanceLink(connectFirstSprite, hit);
+    if (created) {
+      const mat = MATERIALS[hit._c20Material] || MATERIALS.wood;
+      emitRing(hit.x, hit.y, 8, 28, [105, 219, 124], 0.24);
+    }
+    connectFirstSprite = null;
+    updateConnectHint(created ? 'Connected.' : (distanceLinks.length >= MAX_JOINTS ? 'Max connections reached.' : 'Already connected.'));
   }
 }
 
 function onPointerMove(e) {
   const pt = getCanvasPoint(e);
+  fieldState.hoverX = pt.x;
+  fieldState.hoverY = pt.y;
+  fieldState.hasHover = pt.x >= 0 && pt.x <= W && pt.y >= 0 && pt.y <= H;
 
   if (activePointerId === null) {
-    // Lightweight hover preview for desktop mouse pointers
-    if (e.pointerType === 'mouse' && (toolMode === 'grab' || toolMode === 'select' || toolMode === 'erase')) {
+    if (
+      e.pointerType === 'mouse' &&
+      (toolMode === 'grab' || toolMode === 'select' || toolMode === 'erase' || toolMode === 'connect')
+    ) {
       hoverSprite = pickDynamicSprite(pt.x, pt.y);
     } else if (hoverSprite) {
       hoverSprite = null;
@@ -891,6 +1328,12 @@ function onPointerMove(e) {
   }
 
   if (e.pointerId !== activePointerId) return;
+
+  if (fieldState.active) {
+    fieldState.x = constrain(pt.x, 0, W);
+    fieldState.y = constrain(pt.y, 0, H);
+    return;
+  }
 
   if (launchState.active) {
     launchState.currX = pt.x;
@@ -910,6 +1353,11 @@ function onPointerUp(e) {
   if (activePointerId === null || e.pointerId !== activePointerId) return;
   safeReleaseCapture(e.pointerId);
   activePointerId = null;
+
+  if (fieldState.active) {
+    fieldState.active = false;
+    return;
+  }
 
   if (launchState.active) {
     const pt = getCanvasPoint(e);
@@ -966,6 +1414,7 @@ function cancelActiveInteraction() {
     activePointerId = null;
   }
   launchState.active = false;
+  fieldState.active = false;
   hoverSprite = null;
   releaseGrab(false);
 }
@@ -1163,9 +1612,7 @@ function updateInspectorTelemetry(sprite) {
 
 function deleteSprite(sprite) {
   if (!sprite || sprite.removed) return;
-  if (sprite === grabbedSprite) releaseGrab(false);
-  if (sprite === selectedSprite) deselectSprite();
-  if (sprite === hoverSprite) hoverSprite = null;
+  cleanupSpriteRefs(sprite);
   sprite._trailCount = 0;
   sprite.remove();
   updateShapeCountUI(true);
@@ -1196,6 +1643,10 @@ function keyPressed(event) {
   else if (key === 'g' || key === 'G') setToolMode('grab');
   else if (key === 'v' || key === 'V') setToolMode('select');
   else if (key === 'e' || key === 'E') setToolMode('erase');
+  else if (key === 'a' || key === 'A') setToolMode('attract');
+  else if (key === 'r' || key === 'R') setToolMode('repel');
+  else if (key === 'x' || key === 'X') setToolMode('explode');
+  else if (key === 'j' || key === 'J') setToolMode('connect');
   else if (key === 'p' || key === 'P') togglePause();
   else if (key === '.' || key === '>') stepOnce();
   else if (key === 'c' || key === 'C') clearShapes();
@@ -1206,6 +1657,8 @@ function keyPressed(event) {
   } else if (key === 'Escape') {
     closeSettings();
     cancelActiveInteraction();
+    connectFirstSprite = null;
+    updateConnectHint();
     deselectSprite();
   }
 }
@@ -1214,9 +1667,7 @@ function keyPressed(event) {
 function spawnShape(x, y, initVx, initVy, isSlingshot = false) {
   if (balls.length >= MAX_SHAPES) {
     const oldest = balls[0];
-    if (oldest === grabbedSprite) releaseGrab(false);
-    if (oldest === selectedSprite) deselectSprite();
-    if (oldest === hoverSprite) hoverSprite = null;
+    cleanupSpriteRefs(oldest);
     oldest.remove();
   }
 
@@ -1322,14 +1773,86 @@ function setToolMode(mode) {
   if (toolMode !== mode) {
     cancelActiveInteraction();
     if (mode !== 'select') deselectSprite();
+    if (mode !== 'connect') connectFirstSprite = null;
     toolMode = mode;
   }
 
-  document.body.classList.remove('mode-spawn', 'mode-launch', 'mode-grab', 'mode-select', 'mode-erase');
+  document.body.classList.remove(
+    'mode-spawn', 'mode-launch', 'mode-grab', 'mode-select', 'mode-erase',
+    'mode-attract', 'mode-repel', 'mode-explode', 'mode-connect'
+  );
   document.body.classList.add(`mode-${toolMode}`);
 
   syncToolButtons();
+  syncToolPanel();
   updateEmptyHint();
+}
+
+function syncToolPanel() {
+  if (!ui.toolPanel) return;
+  const showPanel = toolMode === 'attract' || toolMode === 'repel' || toolMode === 'explode' || toolMode === 'connect';
+  ui.toolPanel.hidden = !showPanel;
+  if (!showPanel) return;
+
+  const titles = { attract: 'Attract field', repel: 'Repel field', explode: 'Explosion', connect: 'Distance joints' };
+  if (ui.toolPanelTitle) ui.toolPanelTitle.textContent = titles[toolMode] || '';
+  if (ui.forceControls) ui.forceControls.hidden = !(toolMode === 'attract' || toolMode === 'repel');
+  if (ui.explodeControls) ui.explodeControls.hidden = toolMode !== 'explode';
+  if (ui.connectControls) ui.connectControls.hidden = toolMode !== 'connect';
+  if (ui.jointCountBadge) ui.jointCountBadge.hidden = toolMode !== 'connect';
+  if (toolMode === 'connect') {
+    updateJointCountUI();
+    updateConnectHint();
+  }
+}
+
+function updateJointCountUI() {
+  if (ui.jointCountBadge) {
+    ui.jointCountBadge.textContent = `${distanceLinks.length} / ${MAX_JOINTS}`;
+  }
+}
+
+function updateConnectHint(customMsg) {
+  if (!ui.connectHint) return;
+  if (customMsg) {
+    ui.connectHint.textContent = customMsg;
+  } else if (connectFirstSprite && !connectFirstSprite.removed) {
+    ui.connectHint.textContent = 'Select a second shape to connect. Esc cancels.';
+  } else {
+    ui.connectHint.textContent = 'Click two dynamic shapes to connect.';
+  }
+}
+
+function setForceRadius(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return;
+  forceRadius = Math.min(FORCE_RADIUS_MAX, Math.max(FORCE_RADIUS_MIN, n));
+  if (ui.inputForceRadius) ui.inputForceRadius.value = String(forceRadius);
+  if (ui.forceRadiusValue) ui.forceRadiusValue.textContent = `${forceRadius} px`;
+}
+
+function setForceStrength(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return;
+  forceStrength = Math.min(FORCE_STRENGTH_MAX, Math.max(FORCE_STRENGTH_MIN, n));
+  if (ui.inputForceStrength) ui.inputForceStrength.value = String(forceStrength);
+  if (ui.forceStrengthValue) ui.forceStrengthValue.textContent = String(forceStrength);
+}
+
+function setExplodeRadius(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return;
+  explodeRadius = Math.min(EXPLODE_RADIUS_MAX, Math.max(EXPLODE_RADIUS_MIN, n));
+  if (ui.inputExplodeRadius) ui.inputExplodeRadius.value = String(explodeRadius);
+  if (ui.explodeRadiusValue) ui.explodeRadiusValue.textContent = `${explodeRadius} px`;
+}
+
+function setExplodeStrength(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return;
+  explodeStrength = Math.min(EXPLODE_STRENGTH_MAX, Math.max(EXPLODE_STRENGTH_MIN, n));
+  if (ui.inputExplodeStrength) ui.inputExplodeStrength.value = String(explodeStrength);
+  if (ui.explodeStrengthValue) ui.explodeStrengthValue.textContent = String(explodeStrength);
 }
 
 function syncToolButtons() {
@@ -1477,6 +2000,9 @@ function togglePause() {
 
 function stepOnce() {
   if (!isPaused) return;
+  if (fieldState.active) {
+    applyForceField(fieldState.mode, fieldState.x, fieldState.y);
+  }
   const dt = (1 / (world.updateRate || 60)) * simSpeed;
   world.physicsUpdate(dt);
   if (selectedSprite) updateInspectorTelemetry(selectedSprite);
@@ -1485,6 +2011,7 @@ function stepOnce() {
 function clearShapes() {
   cancelActiveInteraction();
   deselectSprite();
+  clearAllLinks();
   clearAllTrails();
   clearParticlesAndRings();
   if (!balls) return;
@@ -1587,6 +2114,23 @@ function initUI() {
   ui.btnDeselect = document.getElementById('btn-deselect');
   ui.btnDeleteSelected = document.getElementById('btn-delete-selected');
 
+  ui.toolPanel = document.getElementById('tool-panel');
+  ui.toolPanelTitle = document.getElementById('tool-panel-title');
+  ui.jointCountBadge = document.getElementById('joint-count-badge');
+  ui.forceControls = document.getElementById('force-controls');
+  ui.explodeControls = document.getElementById('explode-controls');
+  ui.connectControls = document.getElementById('connect-controls');
+  ui.connectHint = document.getElementById('connect-hint');
+  ui.btnClearJoints = document.getElementById('btn-clear-joints');
+  ui.inputForceRadius = document.getElementById('input-force-radius');
+  ui.forceRadiusValue = document.getElementById('force-radius-value');
+  ui.inputForceStrength = document.getElementById('input-force-strength');
+  ui.forceStrengthValue = document.getElementById('force-strength-value');
+  ui.inputExplodeRadius = document.getElementById('input-explode-radius');
+  ui.explodeRadiusValue = document.getElementById('explode-radius-value');
+  ui.inputExplodeStrength = document.getElementById('input-explode-strength');
+  ui.explodeStrengthValue = document.getElementById('explode-strength-value');
+
   ui.shapeButtons = Array.from(document.querySelectorAll('.tool-btn[data-shape]'));
   ui.modeButtons = Array.from(document.querySelectorAll('.tool-btn[data-mode]'));
   ui.speedButtons = Array.from(document.querySelectorAll('.speed-btn[data-speed]'));
@@ -1627,6 +2171,12 @@ function initUI() {
   ui.toggleEffects?.addEventListener('change', (e) => setEffectsEnabled(e.target.checked));
   ui.toggleTrails?.addEventListener('change', (e) => setTrailsEnabled(e.target.checked));
 
+  ui.inputForceRadius?.addEventListener('input', (e) => setForceRadius(e.target.value));
+  ui.inputForceStrength?.addEventListener('input', (e) => setForceStrength(e.target.value));
+  ui.inputExplodeRadius?.addEventListener('input', (e) => setExplodeRadius(e.target.value));
+  ui.inputExplodeStrength?.addEventListener('input', (e) => setExplodeStrength(e.target.value));
+  ui.btnClearJoints?.addEventListener('click', clearAllLinks);
+
   ui.btnShake?.addEventListener('click', shakeWorld);
   ui.btnPause?.addEventListener('click', togglePause);
   ui.btnStep?.addEventListener('click', stepOnce);
@@ -1659,6 +2209,10 @@ function initUI() {
 
   setActiveMaterial(activeMaterial);
   setGravity(DEFAULT_GRAVITY);
+  setForceRadius(forceRadius);
+  setForceStrength(forceStrength);
+  setExplodeRadius(explodeRadius);
+  setExplodeStrength(explodeStrength);
   setEffectsEnabled(effectsEnabled);
   setTrailsEnabled(trailsEnabled);
   setEffectQuality(effectQuality);
@@ -1688,9 +2242,10 @@ function updateShapeCountUI(force = false) {
 
 function updateEmptyHint() {
   if (!ui.emptyHint) return;
-  if (toolMode === 'launch') {
-    ui.emptyHint.textContent = 'Press and pull back to aim and launch';
-  } else {
-    ui.emptyHint.textContent = 'Click or tap anywhere to drop a shape';
-  }
+  if (toolMode === 'launch') ui.emptyHint.textContent = 'Press and pull back to aim and launch';
+  else if (toolMode === 'attract') ui.emptyHint.textContent = 'Hold to attract nearby shapes';
+  else if (toolMode === 'repel') ui.emptyHint.textContent = 'Hold to repel nearby shapes';
+  else if (toolMode === 'explode') ui.emptyHint.textContent = 'Click or tap to trigger an explosion';
+  else if (toolMode === 'connect') ui.emptyHint.textContent = 'Click two shapes to connect them';
+  else ui.emptyHint.textContent = 'Click or tap anywhere to drop a shape';
 }
