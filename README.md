@@ -30,9 +30,14 @@ To run C20 locally:
    cd C20
    ```
 
-2. Open `index.html` in a modern web browser. No build step is required.
+2. Start a local HTTP server:
+   ```bash
+   npx --yes serve .
+   ```
 
-> External libraries are loaded via CDN, so an active internet connection is required to run C20.
+3. Open the `localhost` URL printed by the command in a modern web browser.
+
+> Node.js is required for the optional `npx` command above; the application itself has no build step. External libraries are loaded via CDN, so an active internet connection is required to run C20.
 
 ## Project Structure
 
@@ -65,7 +70,3 @@ C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framewor
 ## Deployment
 
 C20 is a static site and can be hosted on GitHub Pages directly from the `main` branch without a build step (**Settings → Pages → Deploy from a branch → `main`**).
-
-## License
-
-MIT
