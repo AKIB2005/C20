@@ -1,33 +1,84 @@
-// ─────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────
 //  C20  –  p5.play v3 + Planck.js Physics Lab
-//  Phase 3: Grab/throw, select, erase, launch, stepping
-// ─────────────────────────────────────────────────────
+//  Phase 4: Material presets, editable properties, polygons,
+//           and bounded gravity controls
+// ─────────────────────────────────────────────────────────────
 
-// ── Config & constants ───────────────────────────────
+// ── Config & constants ───────────────────────────────────────
 const MAX_SHAPES = 80;
 const WALL_THICKNESS = 36;
+const DEFAULT_GRAVITY = 10;
+const GRAVITY_MIN = 0;
+const GRAVITY_MAX = 25;
 const LAUNCH_SCALE = 0.14;
 const MAX_LAUNCH_SPEED = 22;
 const MAX_THROW_SPEED = 24;
 const LAUNCH_DRAG_THRESHOLD = 6;
 const INSPECTOR_INTERVAL_MS = 120;
+const PRESET_EPSILON = 0.001;
+
+const PROP_LIMITS = {
+  density: { min: 0.1, max: 10 },
+  friction: { min: 0, max: 1 },
+  restitution: { min: 0, max: 1 },
+};
 
 const SHAPE_NAMES = {
   1: 'Circle',
   2: 'Box',
   3: 'Triangle',
+  4: 'Pentagon',
+  5: 'Hexagon',
 };
 
-const PALETTE = [
-  '#ff6b6b', '#ffa94d', '#ffe066',
-  '#69db7c', '#4dabf7', '#cc5de8', '#f06595'
-];
+// Sandbox material presets (distinct relative simulation behavior;
+// not calibrated to real-world engineering units).
+const MATERIALS = {
+  wood: {
+    label: 'Wood',
+    density: 1.0,
+    friction: 0.45,
+    restitution: 0.28,
+    color: '#d49a6a',
+    stroke: '#9f6b43',
+    strokeWeight: 1.5,
+  },
+  rubber: {
+    label: 'Rubber',
+    density: 1.2,
+    friction: 0.75,
+    restitution: 0.85,
+    color: '#e86a78',
+    stroke: '#f7a3ad',
+    strokeWeight: 1.5,
+  },
+  metal: {
+    label: 'Metal',
+    density: 4.5,
+    friction: 0.30,
+    restitution: 0.16,
+    color: '#8d99ae',
+    stroke: '#c7d2e2',
+    strokeWeight: 1.5,
+  },
+  ice: {
+    label: 'Ice',
+    density: 0.8,
+    friction: 0.03,
+    restitution: 0.18,
+    color: '#7dd3fc',
+    stroke: '#cfefff',
+    strokeWeight: 1.5,
+  },
+};
 
-// ── Simulation state ─────────────────────────────────
-let shapeMode = 1;            // 1=circle, 2=box, 3=triangle
+// ── Simulation state ─────────────────────────────────────────
+let shapeMode = 1;            // 1=circle, 2=box, 3=triangle, 4=pentagon, 5=hexagon
+let activeMaterial = 'wood';  // key in MATERIALS
 let toolMode = 'spawn';       // 'spawn' | 'launch' | 'grab' | 'select' | 'erase'
 let isPaused = false;
 let simSpeed = 1;             // 0.25 | 0.5 | 1
+let gravityY = DEFAULT_GRAVITY;
 let showGrid = true;
 
 let W = 640;
@@ -63,7 +114,7 @@ let pickVec = null;
 // Cached DOM references
 const ui = {};
 
-// ── p5 setup ─────────────────────────────────────────
+// ── p5 setup ─────────────────────────────────────────────────
 function setup() {
   containerEl = document.getElementById('canvas-container');
   const size = getStageSize();
@@ -77,7 +128,7 @@ function setup() {
   cnv.parent('canvas-container');
 
   // p5.play v3 uses Planck.js (Box2D) under the hood
-  world.gravity.y = 10;
+  world.gravity.y = gravityY;
   applyTimeScale();
 
   // Explicit draw lets overlays render above sprites cleanly
@@ -93,7 +144,7 @@ function setup() {
   updateEmptyHint();
 }
 
-// ── p5 draw loop ─────────────────────────────────────
+// ── p5 draw loop ─────────────────────────────────────────────
 function draw() {
   image(bgGfx, 0, 0, W, H);
 
@@ -119,14 +170,14 @@ function draw() {
     const now = performance.now();
     if (now - lastInspectorTick >= INSPECTOR_INTERVAL_MS) {
       lastInspectorTick = now;
-      updateInspectorValues(selectedSprite);
+      updateInspectorTelemetry(selectedSprite);
     }
   } else if (selectedSprite) {
     deselectSprite();
   }
 }
 
-// ── Overlays (selection outline, grab tether, slingshot aim) ──
+// ── Overlays (selection outline, grab tether, slingshot aim) ─
 function drawOverlays() {
   if (selectedSprite && !selectedSprite.removed) {
     drawSelectionOutline(selectedSprite);
@@ -151,7 +202,6 @@ function drawOverlays() {
     const dragDist = Math.hypot(dx, dy);
 
     push();
-    // Spawn origin marker
     noFill();
     stroke(143, 168, 255, 210);
     strokeWeight(1.6);
@@ -164,7 +214,6 @@ function drawOverlays() {
       const clampedRatio = speed > MAX_LAUNCH_SPEED ? MAX_LAUNCH_SPEED / speed : 1;
       const power = Math.min(speed / MAX_LAUNCH_SPEED, 1);
 
-      // Pull-back tether
       stroke(236, 239, 247, 90);
       strokeWeight(1.3);
       line(launchState.startX, launchState.startY, launchState.currX, launchState.currY);
@@ -172,7 +221,6 @@ function drawOverlays() {
       fill(236, 239, 247, 170);
       circle(launchState.currX, launchState.currY, 7);
 
-      // Forward launch direction arrow (matches pull-back slingshot convention)
       const arrowLen = Math.min(dragDist * clampedRatio, 160);
       const nx = dx / dragDist;
       const ny = dy / dragDist;
@@ -195,26 +243,48 @@ function drawOverlays() {
 
 function drawSelectionOutline(s) {
   push();
-  translate(s.x, s.y);
-  rotate(s.rotation);
   noFill();
-  stroke(143, 168, 255, 230);
+  stroke(143, 168, 255, 235);
   strokeWeight(2);
 
   if (s.shape === 'circle') {
+    translate(s.x, s.y);
     circle(0, 0, s.d + 8);
-  } else if (s.shape === 'box') {
-    rectMode(CENTER);
-    rect(0, 0, s.w + 8, s.h + 8, 3);
-  } else {
-    // Polygon / triangle: outline using the body's local radius
-    const r = Math.max(s.w, s.h) * 0.62 + 5;
-    circle(0, 0, r * 2);
+    pop();
+    return;
   }
+
+  // Trace exact Planck polygon vertices (box, triangle, pentagon, hexagon)
+  const fxt = s.body ? s.body.getFixtureList() : null;
+  const shape = fxt ? fxt.getShape() : null;
+  const verts = shape && shape.m_vertices ? shape.m_vertices : null;
+  if (verts && verts.length >= 3) {
+    const meter = world.meterSize || 60;
+    const xf = s.body.getTransform();
+    beginShape();
+    for (let i = 0; i < verts.length; i++) {
+      const wp = planck.Transform.mul(xf, verts[i]);
+      const px = wp.x * meter;
+      const py = wp.y * meter;
+      const ox = px - s.x;
+      const oy = py - s.y;
+      const len = Math.hypot(ox, oy) || 1;
+      vertex(px + (ox / len) * 4, py + (oy / len) * 4);
+    }
+    endShape(CLOSE);
+    pop();
+    return;
+  }
+
+  // Fallback for unexpected shape structures
+  translate(s.x, s.y);
+  rotate(s.rotation);
+  const r = Math.max(s.w, s.h) * 0.62 + 5;
+  circle(0, 0, r * 2);
   pop();
 }
 
-// ── Responsive resize ────────────────────────────────
+// ── Responsive resize ────────────────────────────────────────
 function getStageSize() {
   const w = Math.max(240, Math.round(containerEl ? containerEl.clientWidth : window.innerWidth));
   const h = Math.max(240, Math.round(containerEl ? containerEl.clientHeight : window.innerHeight));
@@ -228,7 +298,6 @@ function windowResized() {
     const { w: newW, h: newH } = getStageSize();
     if (newW === W && newH === H) return;
 
-    // Release active drags so joints never pull across resized coordinates
     cancelActiveInteraction();
 
     const oldW = W;
@@ -263,7 +332,7 @@ function repositionBodies(oldW, oldH, newW, newH) {
   }
 }
 
-// ── Unified pointer pipeline (mouse + touch) ─────────
+// ── Unified pointer pipeline (mouse + touch) ─────────────────
 function initPointerEvents() {
   const el = cnv.elt;
   el.addEventListener('pointerdown', onPointerDown);
@@ -418,8 +487,7 @@ function startGrab(sprite, x, y) {
 
   grabJoint = new GrabberJoint(sprite);
   grabJoint.visible = false;
-  // Scale force with mass and cap it to reduce wall tunneling
-  grabJoint.maxForce = Math.min(900, Math.max(180, sprite.mass * 220));
+  grabJoint.maxForce = Math.min(1200, Math.max(180, sprite.mass * 220));
   grabJoint.target = grabTarget;
 
   document.body.classList.add('is-dragging');
@@ -442,7 +510,83 @@ function releaseGrab(clampVelocity) {
   document.body.classList.remove('is-dragging');
 }
 
-// ── Picking, selection & removal ─────────────────────
+// ── Fixture property helpers (Planck.js direct access) ───────
+function clampProp(name, value) {
+  const lim = PROP_LIMITS[name];
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(lim.max, Math.max(lim.min, n));
+}
+
+function getFixtureProps(sprite) {
+  const fxt = sprite?.body ? sprite.body.getFixtureList() : null;
+  if (!fxt) return { density: 0, friction: 0, restitution: 0 };
+  return {
+    density: fxt.getDensity(),
+    friction: fxt.getFriction(),
+    restitution: fxt.getRestitution(),
+  };
+}
+
+function applyFixtureProperty(sprite, name, rawValue) {
+  if (!sprite || sprite.removed || !sprite.body) return null;
+  const clamped = clampProp(name, rawValue);
+  if (clamped === null) return null;
+
+  for (let fxt = sprite.body.getFixtureList(); fxt; fxt = fxt.getNext()) {
+    if (name === 'density') fxt.setDensity(clamped);
+    else if (name === 'friction') fxt.setFriction(clamped);
+    else if (name === 'restitution') fxt.setRestitution(clamped);
+  }
+
+  // Planck does not automatically recompute mass/inertia on setDensity();
+  // resetMassData() recalculates mass and inertia while keeping transform and velocities.
+  if (name === 'density') {
+    sprite.body.resetMassData();
+  }
+
+  // Check whether the sprite still matches its assigned preset
+  const preset = MATERIALS[sprite._c20Material];
+  if (preset) {
+    const props = getFixtureProps(sprite);
+    const modified =
+      Math.abs(props.density - preset.density) > PRESET_EPSILON ||
+      Math.abs(props.friction - preset.friction) > PRESET_EPSILON ||
+      Math.abs(props.restitution - preset.restitution) > PRESET_EPSILON;
+    sprite._c20Custom = modified;
+  } else {
+    sprite._c20Custom = true;
+  }
+
+  if (sprite === selectedSprite) {
+    syncInspectorMaterialBadge(sprite);
+    updateInspectorTelemetry(sprite);
+    syncInspectorInputs(sprite, name);
+  }
+
+  return clamped;
+}
+
+function applyMaterialToSprite(sprite, materialKey) {
+  const mat = MATERIALS[materialKey] || MATERIALS.wood;
+  sprite._c20Material = materialKey in MATERIALS ? materialKey : 'wood';
+  sprite._c20Custom = false;
+
+  sprite.color = mat.color;
+  sprite.stroke = mat.stroke;
+  sprite.strokeWeight = mat.strokeWeight;
+
+  if (sprite.body) {
+    for (let fxt = sprite.body.getFixtureList(); fxt; fxt = fxt.getNext()) {
+      fxt.setDensity(mat.density);
+      fxt.setFriction(mat.friction);
+      fxt.setRestitution(mat.restitution);
+    }
+    sprite.body.resetMassData();
+  }
+}
+
+// ── Picking, selection & removal ─────────────────────────────
 function pickDynamicSprite(x, y) {
   if (!balls || balls.length === 0) return null;
   const meter = world.meterSize || 60;
@@ -451,7 +595,7 @@ function pickDynamicSprite(x, y) {
   pickVec.y = y / meter;
 
   // Iterate backward so the topmost (most recently spawned) sprite wins;
-  // tests exact Planck fixture geometry (circle, rotated box, triangle polygon).
+  // tests exact Planck fixture geometry (circle, box, triangle, pentagon, hexagon).
   for (let i = balls.length - 1; i >= 0; i--) {
     const s = balls[i];
     if (!s || s.removed || !s.body) continue;
@@ -471,7 +615,9 @@ function selectSprite(sprite) {
   if (ui.inspector) ui.inspector.hidden = false;
   if (ui.inspectorType) ui.inspectorType.textContent = sprite._c20Type || formatShapeType(sprite.shape);
   if (ui.inspectorSwatch) ui.inspectorSwatch.style.background = String(sprite.color);
-  updateInspectorValues(sprite);
+  syncInspectorMaterialBadge(sprite);
+  syncInspectorInputs(sprite);
+  updateInspectorTelemetry(sprite);
 }
 
 function deselectSprite() {
@@ -479,7 +625,38 @@ function deselectSprite() {
   if (ui.inspector) ui.inspector.hidden = true;
 }
 
-function updateInspectorValues(sprite) {
+function syncInspectorMaterialBadge(sprite) {
+  if (!ui.inspectorMaterial) return;
+  const preset = MATERIALS[sprite._c20Material];
+  if (sprite._c20Custom) {
+    ui.inspectorMaterial.textContent = 'Custom';
+    ui.inspectorMaterial.classList.add('is-custom');
+  } else {
+    ui.inspectorMaterial.textContent = preset ? preset.label : 'Custom';
+    ui.inspectorMaterial.classList.remove('is-custom');
+  }
+}
+
+function syncInspectorInputs(sprite, skipProp) {
+  const props = getFixtureProps(sprite);
+  if (skipProp !== 'density') {
+    const val = props.density.toFixed(1);
+    if (ui.inputDensity) ui.inputDensity.value = val;
+    if (ui.inputDensityNum) ui.inputDensityNum.value = val;
+  }
+  if (skipProp !== 'friction') {
+    const val = props.friction.toFixed(2);
+    if (ui.inputFriction) ui.inputFriction.value = val;
+    if (ui.inputFrictionNum) ui.inputFrictionNum.value = val;
+  }
+  if (skipProp !== 'restitution') {
+    const val = props.restitution.toFixed(2);
+    if (ui.inputRestitution) ui.inputRestitution.value = val;
+    if (ui.inputRestitutionNum) ui.inputRestitutionNum.value = val;
+  }
+}
+
+function updateInspectorTelemetry(sprite) {
   if (!sprite || sprite.removed) {
     deselectSprite();
     return;
@@ -504,10 +681,10 @@ function deleteSprite(sprite) {
 function formatShapeType(shape) {
   if (shape === 'circle') return 'Circle';
   if (shape === 'box') return 'Box';
-  return 'Triangle';
+  return 'Polygon';
 }
 
-// ── Keyboard shortcuts ───────────────────────────────
+// ── Keyboard shortcuts ───────────────────────────────────────
 function keyPressed(event) {
   const tag = event?.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -520,6 +697,8 @@ function keyPressed(event) {
   if (key === '1') chooseShape(1);
   else if (key === '2') chooseShape(2);
   else if (key === '3') chooseShape(3);
+  else if (key === '4') chooseShape(4);
+  else if (key === '5') chooseShape(5);
   else if (key === 'l' || key === 'L') setToolMode(toolMode === 'launch' ? 'spawn' : 'launch');
   else if (key === 'g' || key === 'G') setToolMode('grab');
   else if (key === 'v' || key === 'V') setToolMode('select');
@@ -538,7 +717,7 @@ function keyPressed(event) {
   }
 }
 
-// ── Spawn a physics shape ────────────────────────────
+// ── Spawn a physics shape ────────────────────────────────────
 function spawnShape(x, y, initVx, initVy) {
   if (balls.length >= MAX_SHAPES) {
     const oldest = balls[0];
@@ -551,34 +730,38 @@ function spawnShape(x, y, initVx, initVy) {
 
   let s;
   if (shapeMode === 1) {
-    s = new balls.Sprite(x, y, random(24, 56) * sizeScale);
+    s = new balls.Sprite(x, y, random(26, 52) * sizeScale);
   } else if (shapeMode === 2) {
-    const sz = random(20, 50) * sizeScale;
-    s = new balls.Sprite(x, y, sz, sz * random(0.6, 1.4));
+    const sz = random(24, 48) * sizeScale;
+    s = new balls.Sprite(x, y, sz, sz * random(0.65, 1.35));
     s.rotation = random(-20, 20);
+  } else if (shapeMode === 3) {
+    // Triangle (p5.play v3 regular polygon: side length + shape name)
+    s = new balls.Sprite(x, y, random(30, 52) * sizeScale, 'triangle');
+    s.rotation = random(0, 360);
+  } else if (shapeMode === 4) {
+    // Pentagon (side length scaled so outer diameter matches other shapes)
+    s = new balls.Sprite(x, y, random(18, 30) * sizeScale, 'pentagon');
+    s.rotation = random(0, 360);
   } else {
-    // Triangle (p5.play v3 regular polygon constructor)
-    s = new balls.Sprite(x, y, random(28, 54) * sizeScale, 'triangle');
+    // Hexagon (side length equals circumradius)
+    s = new balls.Sprite(x, y, random(14, 26) * sizeScale, 'hexagon');
     s.rotation = random(0, 360);
   }
 
   s._c20Type = SHAPE_NAMES[shapeMode];
-  s.color = random(PALETTE);
-  s.strokeWeight = 0;
 
-  // Apply physics properties after collider geometry is finalized
-  s.mass = random(1, 4);
-  s.bounciness = 0.55;
-  s.friction = 0.4;
+  // Apply material properties after collider geometry is finalized
+  applyMaterialToSprite(s, activeMaterial);
 
-  s.vel.x = typeof initVx === 'number' ? initVx : random(-3, 3);
-  s.vel.y = typeof initVy === 'number' ? initVy : random(-2, 1);
+  s.vel.x = typeof initVx === 'number' ? initVx : random(-2.5, 2.5);
+  s.vel.y = typeof initVy === 'number' ? initVy : random(-1.5, 1);
 
   updateShapeCountUI();
   return s;
 }
 
-// ── Static boundary walls & ramps ────────────────────
+// ── Static boundary walls & ramps ────────────────────────────
 function buildWalls() {
   walls = new Group();
 
@@ -601,6 +784,8 @@ function buildWalls() {
     wall.color = '#151a28';
     wall.stroke = '#2f3852';
     wall.strokeWeight = 1.5;
+    wall.friction = 0.45;
+    wall.bounciness = 0.2;
     if (angle !== 0) wall.rotation = angle;
   }
 }
@@ -614,15 +799,24 @@ function rebuildWalls() {
   buildWalls();
 }
 
-// ── Tool & mode actions ──────────────────────────────
+// ── Tool, material & mode actions ────────────────────────────
 function chooseShape(mode) {
   shapeMode = mode;
-  // Return to ordinary click-to-spawn when switching from manipulation tools;
-  // preserve 'launch' so users can pick a new shape to slingshot immediately.
   if (toolMode !== 'spawn' && toolMode !== 'launch') {
     setToolMode('spawn');
   } else {
     syncToolButtons();
+  }
+}
+
+function setActiveMaterial(key) {
+  if (!(key in MATERIALS)) return;
+  activeMaterial = key;
+  if (!ui.materialButtons) return;
+  for (const btn of ui.materialButtons) {
+    const active = btn.dataset.material === key;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
   }
 }
 
@@ -658,7 +852,24 @@ function syncToolButtons() {
   }
 }
 
-// ── World & playback actions ─────────────────────────
+// ── World & playback actions ─────────────────────────────────
+function setGravity(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return;
+  gravityY = Math.min(GRAVITY_MAX, Math.max(GRAVITY_MIN, n));
+  world.gravity.y = gravityY;
+
+  // Wake all dynamic bodies so gravity changes apply immediately
+  if (balls) {
+    for (let i = 0; i < balls.length; i++) {
+      balls[i].sleeping = false;
+    }
+  }
+
+  if (ui.inputGravity) ui.inputGravity.value = String(gravityY);
+  if (ui.gravityValue) ui.gravityValue.textContent = gravityY.toFixed(1);
+}
+
 function shakeWorld() {
   for (let i = 0; i < balls.length; i++) {
     const s = balls[i];
@@ -712,12 +923,11 @@ function togglePause() {
   }
 }
 
-// Advances exactly one Planck/Box2D physics step at the active speed preset
 function stepOnce() {
   if (!isPaused) return;
   const dt = (1 / (world.updateRate || 60)) * simSpeed;
   world.physicsUpdate(dt);
-  if (selectedSprite) updateInspectorValues(selectedSprite);
+  if (selectedSprite) updateInspectorTelemetry(selectedSprite);
 }
 
 function clearShapes() {
@@ -730,7 +940,7 @@ function clearShapes() {
   updateShapeCountUI(true);
 }
 
-// ── Cached background gradient & dot grid ────────────
+// ── Cached background gradient & dot grid ────────────────────
 function rebuildBackground() {
   if (bgGfx) bgGfx.remove();
 
@@ -762,7 +972,31 @@ function rebuildBackground() {
   }
 }
 
-// ── Floating HTML UI bindings ────────────────────────
+// ── Floating HTML UI bindings ────────────────────────────────
+function bindInspectorProperty(rangeEl, numEl, propName, decimals) {
+  if (rangeEl) {
+    rangeEl.addEventListener('input', () => {
+      if (!selectedSprite) return;
+      const applied = applyFixtureProperty(selectedSprite, propName, rangeEl.value);
+      if (applied !== null && numEl) numEl.value = applied.toFixed(decimals);
+    });
+  }
+  if (numEl) {
+    numEl.addEventListener('change', () => {
+      if (!selectedSprite) return;
+      const applied = applyFixtureProperty(selectedSprite, propName, numEl.value);
+      if (applied !== null) {
+        numEl.value = applied.toFixed(decimals);
+        if (rangeEl) rangeEl.value = applied.toFixed(decimals);
+      } else {
+        // Restore current fixture value if input was invalid/empty
+        const current = getFixtureProps(selectedSprite)[propName];
+        numEl.value = current.toFixed(decimals);
+      }
+    });
+  }
+}
+
 function initUI() {
   ui.shapeCount = document.getElementById('shape-count');
   ui.emptyHint = document.getElementById('empty-hint');
@@ -776,22 +1010,38 @@ function initUI() {
   ui.btnShake = document.getElementById('btn-shake');
   ui.btnSettings = document.getElementById('btn-settings');
   ui.settingsPanel = document.getElementById('settings-panel');
+  ui.inputGravity = document.getElementById('input-gravity');
+  ui.gravityValue = document.getElementById('gravity-value');
+  ui.btnResetGravity = document.getElementById('btn-reset-gravity');
   ui.toggleGrid = document.getElementById('toggle-grid');
   ui.toggleHints = document.getElementById('toggle-hints');
+
   ui.inspector = document.getElementById('object-inspector');
   ui.inspectorSwatch = document.getElementById('inspector-swatch');
   ui.inspectorType = document.getElementById('inspector-type');
+  ui.inspectorMaterial = document.getElementById('inspector-material');
   ui.inspectorMass = document.getElementById('inspector-mass');
   ui.inspectorSpeed = document.getElementById('inspector-speed');
+  ui.inputDensity = document.getElementById('input-density');
+  ui.inputDensityNum = document.getElementById('input-density-num');
+  ui.inputFriction = document.getElementById('input-friction');
+  ui.inputFrictionNum = document.getElementById('input-friction-num');
+  ui.inputRestitution = document.getElementById('input-restitution');
+  ui.inputRestitutionNum = document.getElementById('input-restitution-num');
   ui.btnDeselect = document.getElementById('btn-deselect');
   ui.btnDeleteSelected = document.getElementById('btn-delete-selected');
 
   ui.shapeButtons = Array.from(document.querySelectorAll('.tool-btn[data-shape]'));
   ui.modeButtons = Array.from(document.querySelectorAll('.tool-btn[data-mode]'));
   ui.speedButtons = Array.from(document.querySelectorAll('.speed-btn[data-speed]'));
+  ui.materialButtons = Array.from(document.querySelectorAll('.mat-btn[data-material]'));
 
   for (const btn of ui.shapeButtons) {
     btn.addEventListener('click', () => chooseShape(Number(btn.dataset.shape)));
+  }
+
+  for (const btn of ui.materialButtons) {
+    btn.addEventListener('click', () => setActiveMaterial(btn.dataset.material));
   }
 
   for (const btn of ui.modeButtons) {
@@ -805,6 +1055,13 @@ function initUI() {
   for (const btn of ui.speedButtons) {
     btn.addEventListener('click', () => setSimSpeed(Number(btn.dataset.speed)));
   }
+
+  bindInspectorProperty(ui.inputDensity, ui.inputDensityNum, 'density', 1);
+  bindInspectorProperty(ui.inputFriction, ui.inputFrictionNum, 'friction', 2);
+  bindInspectorProperty(ui.inputRestitution, ui.inputRestitutionNum, 'restitution', 2);
+
+  ui.inputGravity?.addEventListener('input', (e) => setGravity(e.target.value));
+  ui.btnResetGravity?.addEventListener('click', () => setGravity(DEFAULT_GRAVITY));
 
   ui.btnShake?.addEventListener('click', shakeWorld);
   ui.btnPause?.addEventListener('click', togglePause);
@@ -836,6 +1093,8 @@ function initUI() {
     closeSettings();
   });
 
+  setActiveMaterial(activeMaterial);
+  setGravity(DEFAULT_GRAVITY);
   setToolMode('spawn');
   setSimSpeed(1);
 }
