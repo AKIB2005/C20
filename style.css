@@ -217,6 +217,7 @@ body.mode-erase #canvas-container canvas {
 .tool-btn,
 .speed-btn,
 .mat-btn,
+.quality-btn,
 .inspector-close,
 .inspector-delete,
 .inline-reset-btn {
@@ -274,6 +275,7 @@ body.mode-erase #canvas-container canvas {
 .tool-btn:hover,
 .speed-btn:hover,
 .mat-btn:hover,
+.quality-btn:hover:not(:disabled),
 .inspector-close:hover,
 .inline-reset-btn:hover {
   background: var(--surface-hover);
@@ -284,6 +286,7 @@ body.mode-erase #canvas-container canvas {
 .tool-btn:active,
 .speed-btn:active,
 .mat-btn:active,
+.quality-btn:active:not(:disabled),
 .inspector-delete:active,
 .inline-reset-btn:active {
   transform: scale(0.96);
@@ -298,6 +301,7 @@ body.mode-erase #canvas-container canvas {
 .tool-btn:focus-visible,
 .speed-btn:focus-visible,
 .mat-btn:focus-visible,
+.quality-btn:focus-visible,
 .inspector-close:focus-visible,
 .inspector-delete:focus-visible,
 .inline-reset-btn:focus-visible,
@@ -311,10 +315,43 @@ body.mode-erase #canvas-container canvas {
 .icon-btn[aria-pressed="true"],
 .icon-btn[aria-expanded="true"],
 .speed-btn.is-active,
-.mat-btn.is-active {
+.mat-btn.is-active,
+.quality-btn.is-active {
   background: var(--surface-active);
   color: var(--text);
   border-color: var(--border-accent);
+}
+
+.settings-note {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+}
+
+.quality-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+}
+
+.quality-btn {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 0.72rem;
+  border-radius: 6px;
+}
+
+.quality-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
 }
 
 .btn-clear:hover,
@@ -837,6 +874,7 @@ body.hide-hints .tool-key {
   .tool-btn:active,
   .speed-btn:active,
   .mat-btn:active,
+  .quality-btn:active,
   .inspector-delete:active,
   .inline-reset-btn:active,
   .tool-action.is-pulsing {

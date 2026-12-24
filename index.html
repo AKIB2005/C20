@@ -161,6 +161,36 @@
       <div class="settings-divider" aria-hidden="true"></div>
 
       <div class="settings-header">
+        <span class="settings-title">Effects</span>
+        <span class="settings-note" id="reduced-motion-badge" hidden>Reduced</span>
+      </div>
+
+      <label class="setting-row" for="toggle-effects">
+        <span>Collision effects</span>
+        <input type="checkbox" id="toggle-effects" class="toggle-input" checked />
+        <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+      </label>
+
+      <label class="setting-row" for="toggle-trails">
+        <span>Motion trails</span>
+        <input type="checkbox" id="toggle-trails" class="toggle-input" checked />
+        <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+      </label>
+
+      <div class="prop-control">
+        <div class="prop-head">
+          <span>Effect quality</span>
+        </div>
+        <div class="quality-group" role="group" aria-label="Effect quality">
+          <button type="button" class="quality-btn" data-quality="low" aria-pressed="false">Low</button>
+          <button type="button" class="quality-btn is-active" data-quality="medium" aria-pressed="true">Medium</button>
+          <button type="button" class="quality-btn" data-quality="high" aria-pressed="false">High</button>
+        </div>
+      </div>
+
+      <div class="settings-divider" aria-hidden="true"></div>
+
+      <div class="settings-header">
         <span class="settings-title">Display</span>
       </div>
 
