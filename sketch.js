@@ -1,58 +1,86 @@
-// ─────────────────────────────────────────────
+// ─────────────────────────────────────────────────────
 //  C20  –  p5.play v3 + Planck.js Physics Lab
-//  Click or tap to drop shapes, Space to shake
-// ─────────────────────────────────────────────
+//  Phase 3: Grab/throw, select, erase, launch, stepping
+// ─────────────────────────────────────────────────────
 
-// ── Config & state ───────────────────────────
+// ── Config & constants ───────────────────────────────
 const MAX_SHAPES = 80;
 const WALL_THICKNESS = 36;
+const LAUNCH_SCALE = 0.14;
+const MAX_LAUNCH_SPEED = 22;
+const MAX_THROW_SPEED = 24;
+const LAUNCH_DRAG_THRESHOLD = 6;
+const INSPECTOR_INTERVAL_MS = 120;
 
-// Shape mode: 1=circle, 2=box, 3=triangle
-let shapeMode = 1;
-let isPaused = false;
-let showGrid = true;
+const SHAPE_NAMES = {
+  1: 'Circle',
+  2: 'Box',
+  3: 'Triangle',
+};
 
-// Responsive stage dimensions (CSS pixels)
-let W = 640;
-let H = 480;
-
-// Sprite groups
-let balls;       // falling physics objects
-let walls;       // static boundary walls & ramps
-
-// Colour palette (preserved from Phase 1)
 const PALETTE = [
   '#ff6b6b', '#ffa94d', '#ffe066',
   '#69db7c', '#4dabf7', '#cc5de8', '#f06595'
 ];
 
-let cnv;         // p5 canvas reference
-let containerEl; // canvas wrapper element
-let bgGfx;       // off-screen background gradient + optional grid
+// ── Simulation state ─────────────────────────────────
+let shapeMode = 1;            // 1=circle, 2=box, 3=triangle
+let toolMode = 'spawn';       // 'spawn' | 'launch' | 'grab' | 'select' | 'erase'
+let isPaused = false;
+let simSpeed = 1;             // 0.25 | 0.5 | 1
+let showGrid = true;
+
+let W = 640;
+let H = 480;
+
+let balls;                    // dynamic physics bodies
+let walls;                    // static boundary walls & ramps
+let cnv;                      // p5 canvas element wrapper
+let containerEl;
+let bgGfx;                    // cached 1x-DPR gradient + optional grid
 let resizeRaf = 0;
 let lastCount = -1;
+let lastInspectorTick = 0;
 let shakePulseTimer = 0;
 
-// Cached DOM references (updated only on state change)
+// ── Interaction state (reused, cleaned up on cancel/clear/resize) ──
+let activePointerId = null;
+let selectedSprite = null;
+let grabbedSprite = null;
+let grabJoint = null;
+
+const launchState = {
+  active: false,
+  startX: 0,
+  startY: 0,
+  currX: 0,
+  currY: 0,
+};
+
+const grabTarget = { x: 0, y: 0 };
+let pickVec = null;
+
+// Cached DOM references
 const ui = {};
 
-// ── p5 setup ─────────────────────────────────
+// ── p5 setup ─────────────────────────────────────────
 function setup() {
   containerEl = document.getElementById('canvas-container');
   const size = getStageSize();
   W = size.w;
   H = size.h;
 
-  // Cap pixel density for crisp rendering without excessive fill-rate cost
+  // Cap DPR to avoid excessive fill-rate on high-density displays
   pixelDensity(Math.min(window.devicePixelRatio || 1, 2));
 
   cnv = createCanvas(W, H);
   cnv.parent('canvas-container');
 
-  // p5.play v3 uses Planck.js (Box2D) under the hood; world gravity
+  // p5.play v3 uses Planck.js (Box2D) under the hood
   world.gravity.y = 10;
+  applyTimeScale();
 
-  // Explicit draw inside draw() keeps layering clean
+  // Explicit draw lets overlays render above sprites cleanly
   allSprites.autoDraw = false;
 
   balls = new Group();
@@ -60,29 +88,133 @@ function setup() {
   rebuildBackground();
 
   initUI();
+  initPointerEvents();
   updateShapeCountUI(true);
+  updateEmptyHint();
 }
 
-// ── p5 draw loop ─────────────────────────────
+// ── p5 draw loop ─────────────────────────────────────
 function draw() {
-  // Static cached backdrop (gradient + optional baked grid)
   image(bgGfx, 0, 0, W, H);
 
-  // Render sprites (p5.play handles physics stepping via world.timeScale)
   allSprites.draw();
+  drawOverlays();
 
-  // Remove sprites that fell below the viewport (no per-frame array clone)
+  // Cull dynamic bodies that fell below the viewport (no array clone)
   for (let i = balls.length - 1; i >= 0; i--) {
-    if (balls[i].y > H + 80) balls[i].remove();
+    const s = balls[i];
+    if (s.y > H + 80) {
+      if (s === grabbedSprite) releaseGrab(false);
+      if (s === selectedSprite) deselectSprite();
+      s.remove();
+    }
   }
 
-  // Only mutate DOM when count actually changes
   if (balls.length !== lastCount) {
     updateShapeCountUI();
   }
+
+  // Throttle inspector telemetry updates and only run when an object is selected
+  if (selectedSprite && !selectedSprite.removed) {
+    const now = performance.now();
+    if (now - lastInspectorTick >= INSPECTOR_INTERVAL_MS) {
+      lastInspectorTick = now;
+      updateInspectorValues(selectedSprite);
+    }
+  } else if (selectedSprite) {
+    deselectSprite();
+  }
 }
 
-// ── Responsive resize ────────────────────────
+// ── Overlays (selection outline, grab tether, slingshot aim) ──
+function drawOverlays() {
+  if (selectedSprite && !selectedSprite.removed) {
+    drawSelectionOutline(selectedSprite);
+  }
+
+  if (grabbedSprite && !grabbedSprite.removed && grabJoint) {
+    push();
+    stroke(143, 168, 255, 175);
+    strokeWeight(1.5);
+    line(grabbedSprite.x, grabbedSprite.y, grabTarget.x, grabTarget.y);
+    noStroke();
+    fill(143, 168, 255, 220);
+    circle(grabTarget.x, grabTarget.y, 7);
+    fill(236, 239, 247, 230);
+    circle(grabbedSprite.x, grabbedSprite.y, 4);
+    pop();
+  }
+
+  if (launchState.active) {
+    const dx = launchState.startX - launchState.currX;
+    const dy = launchState.startY - launchState.currY;
+    const dragDist = Math.hypot(dx, dy);
+
+    push();
+    // Spawn origin marker
+    noFill();
+    stroke(143, 168, 255, 210);
+    strokeWeight(1.6);
+    circle(launchState.startX, launchState.startY, 14);
+
+    if (dragDist >= LAUNCH_DRAG_THRESHOLD) {
+      const rawVx = dx * LAUNCH_SCALE;
+      const rawVy = dy * LAUNCH_SCALE;
+      const speed = Math.hypot(rawVx, rawVy);
+      const clampedRatio = speed > MAX_LAUNCH_SPEED ? MAX_LAUNCH_SPEED / speed : 1;
+      const power = Math.min(speed / MAX_LAUNCH_SPEED, 1);
+
+      // Pull-back tether
+      stroke(236, 239, 247, 90);
+      strokeWeight(1.3);
+      line(launchState.startX, launchState.startY, launchState.currX, launchState.currY);
+      noStroke();
+      fill(236, 239, 247, 170);
+      circle(launchState.currX, launchState.currY, 7);
+
+      // Forward launch direction arrow (matches pull-back slingshot convention)
+      const arrowLen = Math.min(dragDist * clampedRatio, 160);
+      const nx = dx / dragDist;
+      const ny = dy / dragDist;
+      const tipX = launchState.startX + nx * arrowLen;
+      const tipY = launchState.startY + ny * arrowLen;
+
+      if (power > 0.8) stroke(255, 209, 102, 225);
+      else stroke(143, 168, 255, 230);
+      strokeWeight(2.2);
+      line(launchState.startX, launchState.startY, tipX, tipY);
+
+      const headLen = 9;
+      const angle = Math.atan2(ny, nx);
+      line(tipX, tipY, tipX - headLen * Math.cos(angle - 0.5), tipY - headLen * Math.sin(angle - 0.5));
+      line(tipX, tipY, tipX - headLen * Math.cos(angle + 0.5), tipY - headLen * Math.sin(angle + 0.5));
+    }
+    pop();
+  }
+}
+
+function drawSelectionOutline(s) {
+  push();
+  translate(s.x, s.y);
+  rotate(s.rotation);
+  noFill();
+  stroke(143, 168, 255, 230);
+  strokeWeight(2);
+
+  if (s.shape === 'circle') {
+    circle(0, 0, s.d + 8);
+  } else if (s.shape === 'box') {
+    rectMode(CENTER);
+    rect(0, 0, s.w + 8, s.h + 8, 3);
+  } else {
+    // Polygon / triangle: outline using the body's local radius
+    const r = Math.max(s.w, s.h) * 0.62 + 5;
+    circle(0, 0, r * 2);
+  }
+  pop();
+}
+
+// ── Responsive resize ────────────────────────────────
 function getStageSize() {
   const w = Math.max(240, Math.round(containerEl ? containerEl.clientWidth : window.innerWidth));
   const h = Math.max(240, Math.round(containerEl ? containerEl.clientHeight : window.innerHeight));
@@ -96,12 +228,14 @@ function windowResized() {
     const { w: newW, h: newH } = getStageSize();
     if (newW === W && newH === H) return;
 
+    // Release active drags so joints never pull across resized coordinates
+    cancelActiveInteraction();
+
     const oldW = W;
     const oldH = H;
     W = newW;
     H = newH;
 
-    // Adapt DPR if window moved across displays
     const targetDpr = Math.min(window.devicePixelRatio || 1, 2);
     if (pixelDensity() !== targetDpr) pixelDensity(targetDpr);
 
@@ -129,14 +263,251 @@ function repositionBodies(oldW, oldH, newW, newH) {
   }
 }
 
-// ── Input ────────────────────────────────────
-function mousePressed(event) {
-  if (event && typeof event.button === 'number' && event.button !== 0) return;
-  if (cnv && event && event.target !== cnv.elt) return;
-  if (mouseX < 0 || mouseX > W || mouseY < 0 || mouseY > H) return;
-  spawnShape(mouseX, mouseY);
+// ── Unified pointer pipeline (mouse + touch) ─────────
+function initPointerEvents() {
+  const el = cnv.elt;
+  el.addEventListener('pointerdown', onPointerDown);
+  el.addEventListener('pointermove', onPointerMove);
+  el.addEventListener('pointerup', onPointerUp);
+  el.addEventListener('pointercancel', onPointerCancel);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  window.addEventListener('blur', cancelActiveInteraction);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancelActiveInteraction();
+  });
 }
 
+function getCanvasPoint(e) {
+  const rect = cnv.elt.getBoundingClientRect();
+  return {
+    x: e.clientX - rect.left,
+    y: e.clientY - rect.top,
+  };
+}
+
+function onPointerDown(e) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (activePointerId !== null) return;
+
+  const pt = getCanvasPoint(e);
+  if (pt.x < 0 || pt.x > W || pt.y < 0 || pt.y > H) return;
+
+  if (toolMode === 'spawn') {
+    spawnShape(pt.x, pt.y);
+    return;
+  }
+
+  if (toolMode === 'launch') {
+    activePointerId = e.pointerId;
+    safeSetCapture(e.pointerId);
+    launchState.active = true;
+    launchState.startX = pt.x;
+    launchState.startY = pt.y;
+    launchState.currX = pt.x;
+    launchState.currY = pt.y;
+    return;
+  }
+
+  if (toolMode === 'grab') {
+    const hit = pickDynamicSprite(pt.x, pt.y);
+    if (!hit) return;
+    activePointerId = e.pointerId;
+    safeSetCapture(e.pointerId);
+    startGrab(hit, pt.x, pt.y);
+    return;
+  }
+
+  if (toolMode === 'select') {
+    const hit = pickDynamicSprite(pt.x, pt.y);
+    if (hit) selectSprite(hit);
+    else deselectSprite();
+    return;
+  }
+
+  if (toolMode === 'erase') {
+    const hit = pickDynamicSprite(pt.x, pt.y);
+    if (hit) deleteSprite(hit);
+  }
+}
+
+function onPointerMove(e) {
+  if (activePointerId === null || e.pointerId !== activePointerId) return;
+  const pt = getCanvasPoint(e);
+
+  if (launchState.active) {
+    launchState.currX = pt.x;
+    launchState.currY = pt.y;
+    return;
+  }
+
+  if (grabbedSprite && grabJoint) {
+    grabTarget.x = constrain(pt.x, 8, W - 8);
+    grabTarget.y = constrain(pt.y, 8, H - 8);
+    grabJoint.target = grabTarget;
+    grabbedSprite.sleeping = false;
+  }
+}
+
+function onPointerUp(e) {
+  if (activePointerId === null || e.pointerId !== activePointerId) return;
+  safeReleaseCapture(e.pointerId);
+  activePointerId = null;
+
+  if (launchState.active) {
+    const pt = getCanvasPoint(e);
+    const dx = launchState.startX - pt.x;
+    const dy = launchState.startY - pt.y;
+    const dragDist = Math.hypot(dx, dy);
+    const startX = launchState.startX;
+    const startY = launchState.startY;
+    launchState.active = false;
+
+    if (dragDist >= LAUNCH_DRAG_THRESHOLD) {
+      let vx = dx * LAUNCH_SCALE;
+      let vy = dy * LAUNCH_SCALE;
+      const spd = Math.hypot(vx, vy);
+      if (spd > MAX_LAUNCH_SPEED) {
+        const s = MAX_LAUNCH_SPEED / spd;
+        vx *= s;
+        vy *= s;
+      }
+      spawnShape(startX, startY, vx, vy);
+    } else {
+      spawnShape(startX, startY);
+    }
+    return;
+  }
+
+  if (grabJoint || grabbedSprite) {
+    releaseGrab(true);
+  }
+}
+
+function onPointerCancel(e) {
+  if (activePointerId !== null && e.pointerId !== activePointerId) return;
+  cancelActiveInteraction();
+}
+
+function safeSetCapture(pointerId) {
+  try { cnv.elt.setPointerCapture(pointerId); } catch {}
+}
+
+function safeReleaseCapture(pointerId) {
+  try {
+    if (cnv.elt.hasPointerCapture(pointerId)) cnv.elt.releasePointerCapture(pointerId);
+  } catch {}
+}
+
+function cancelActiveInteraction() {
+  if (activePointerId !== null) {
+    safeReleaseCapture(activePointerId);
+    activePointerId = null;
+  }
+  launchState.active = false;
+  releaseGrab(false);
+}
+
+// ── Grab & throw (Planck MouseJoint via p5.play GrabberJoint) ──
+function startGrab(sprite, x, y) {
+  releaseGrab(false);
+  grabbedSprite = sprite;
+  grabbedSprite.sleeping = false;
+  grabTarget.x = constrain(x, 8, W - 8);
+  grabTarget.y = constrain(y, 8, H - 8);
+
+  grabJoint = new GrabberJoint(sprite);
+  grabJoint.visible = false;
+  // Scale force with mass and cap it to reduce wall tunneling
+  grabJoint.maxForce = Math.min(900, Math.max(180, sprite.mass * 220));
+  grabJoint.target = grabTarget;
+
+  document.body.classList.add('is-dragging');
+}
+
+function releaseGrab(clampVelocity) {
+  if (grabJoint) {
+    if (!grabJoint._removed) grabJoint.remove();
+    grabJoint = null;
+  }
+  if (grabbedSprite && clampVelocity && !grabbedSprite.removed) {
+    const spd = Math.hypot(grabbedSprite.vel.x, grabbedSprite.vel.y);
+    if (spd > MAX_THROW_SPEED) {
+      const k = MAX_THROW_SPEED / spd;
+      grabbedSprite.vel.x *= k;
+      grabbedSprite.vel.y *= k;
+    }
+  }
+  grabbedSprite = null;
+  document.body.classList.remove('is-dragging');
+}
+
+// ── Picking, selection & removal ─────────────────────
+function pickDynamicSprite(x, y) {
+  if (!balls || balls.length === 0) return null;
+  const meter = world.meterSize || 60;
+  if (!pickVec) pickVec = new planck.Vec2(0, 0);
+  pickVec.x = x / meter;
+  pickVec.y = y / meter;
+
+  // Iterate backward so the topmost (most recently spawned) sprite wins;
+  // tests exact Planck fixture geometry (circle, rotated box, triangle polygon).
+  for (let i = balls.length - 1; i >= 0; i--) {
+    const s = balls[i];
+    if (!s || s.removed || !s.body) continue;
+    const xf = s.body.getTransform();
+    for (let f = s.body.getFixtureList(); f; f = f.getNext()) {
+      if (f.getShape().testPoint(xf, pickVec)) {
+        return s;
+      }
+    }
+  }
+  return null;
+}
+
+function selectSprite(sprite) {
+  selectedSprite = sprite;
+  lastInspectorTick = 0;
+  if (ui.inspector) ui.inspector.hidden = false;
+  if (ui.inspectorType) ui.inspectorType.textContent = sprite._c20Type || formatShapeType(sprite.shape);
+  if (ui.inspectorSwatch) ui.inspectorSwatch.style.background = String(sprite.color);
+  updateInspectorValues(sprite);
+}
+
+function deselectSprite() {
+  selectedSprite = null;
+  if (ui.inspector) ui.inspector.hidden = true;
+}
+
+function updateInspectorValues(sprite) {
+  if (!sprite || sprite.removed) {
+    deselectSprite();
+    return;
+  }
+  if (ui.inspectorMass) {
+    ui.inspectorMass.textContent = (sprite.mass ?? 0).toFixed(2);
+  }
+  if (ui.inspectorSpeed) {
+    const spd = Math.hypot(sprite.vel?.x ?? 0, sprite.vel?.y ?? 0);
+    ui.inspectorSpeed.textContent = spd.toFixed(2);
+  }
+}
+
+function deleteSprite(sprite) {
+  if (!sprite || sprite.removed) return;
+  if (sprite === grabbedSprite) releaseGrab(false);
+  if (sprite === selectedSprite) deselectSprite();
+  sprite.remove();
+  updateShapeCountUI(true);
+}
+
+function formatShapeType(shape) {
+  if (shape === 'circle') return 'Circle';
+  if (shape === 'box') return 'Box';
+  return 'Triangle';
+}
+
+// ── Keyboard shortcuts ───────────────────────────────
 function keyPressed(event) {
   const tag = event?.target?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -146,20 +517,36 @@ function keyPressed(event) {
     shakeWorld();
     return false;
   }
-  if (key === '1') setShapeMode(1);
-  else if (key === '2') setShapeMode(2);
-  else if (key === '3') setShapeMode(3);
+  if (key === '1') chooseShape(1);
+  else if (key === '2') chooseShape(2);
+  else if (key === '3') chooseShape(3);
+  else if (key === 'l' || key === 'L') setToolMode(toolMode === 'launch' ? 'spawn' : 'launch');
+  else if (key === 'g' || key === 'G') setToolMode('grab');
+  else if (key === 'v' || key === 'V') setToolMode('select');
+  else if (key === 'e' || key === 'E') setToolMode('erase');
   else if (key === 'p' || key === 'P') togglePause();
+  else if (key === '.' || key === '>') stepOnce();
   else if (key === 'c' || key === 'C') clearShapes();
-  else if (key === 'Escape') closeSettings();
+  else if ((key === 'Delete' || key === 'Backspace' || keyCode === 46 || keyCode === 8) && selectedSprite) {
+    if (event) event.preventDefault();
+    deleteSprite(selectedSprite);
+    return false;
+  } else if (key === 'Escape') {
+    closeSettings();
+    cancelActiveInteraction();
+    deselectSprite();
+  }
 }
 
-// ── Spawn a physics shape ────────────────────
-function spawnShape(x, y) {
-  // Cap total on-screen shapes to keep performance smooth
-  if (balls.length >= MAX_SHAPES) balls[0].remove();
+// ── Spawn a physics shape ────────────────────────────
+function spawnShape(x, y, initVx, initVy) {
+  if (balls.length >= MAX_SHAPES) {
+    const oldest = balls[0];
+    if (oldest === grabbedSprite) releaseGrab(false);
+    if (oldest === selectedSprite) deselectSprite();
+    oldest.remove();
+  }
 
-  // Slightly compact sizes on narrow phone viewports
   const sizeScale = W < 500 ? 0.85 : 1;
 
   let s;
@@ -175,6 +562,7 @@ function spawnShape(x, y) {
     s.rotation = random(0, 360);
   }
 
+  s._c20Type = SHAPE_NAMES[shapeMode];
   s.color = random(PALETTE);
   s.strokeWeight = 0;
 
@@ -183,14 +571,14 @@ function spawnShape(x, y) {
   s.bounciness = 0.55;
   s.friction = 0.4;
 
-  // Give it a little random kick
-  s.vel.x = random(-3, 3);
-  s.vel.y = random(-2, 1);
+  s.vel.x = typeof initVx === 'number' ? initVx : random(-3, 3);
+  s.vel.y = typeof initVy === 'number' ? initVy : random(-2, 1);
 
   updateShapeCountUI();
+  return s;
 }
 
-// ── Static boundary walls & ramps ────────────
+// ── Static boundary walls & ramps ────────────────────
 function buildWalls() {
   walls = new Group();
 
@@ -200,14 +588,11 @@ function buildWalls() {
   const rampH = Math.round(constrain(Math.min(W, H) * 0.022, 11, 16));
 
   const defs = [
-    // Boundary floor and side walls (overlapped at bottom corners)
     [W / 2, H + t / 2, W + t * 2, t, 0],
     [-t / 2, H / 2, t, H + t, 0],
     [W + t / 2, H / 2, t, H + t, 0],
-    // Two angled ramps in the middle
     [W * 0.27, H * 0.54, rampW, rampH, -22],
     [W * 0.73, H * 0.68, rampW, rampH, 22],
-    // Center shelf
     [W * 0.5, H * 0.34, shelfW, rampH, 0],
   ];
 
@@ -229,17 +614,51 @@ function rebuildWalls() {
   buildWalls();
 }
 
-// ── World actions ────────────────────────────
-function setShapeMode(mode) {
+// ── Tool & mode actions ──────────────────────────────
+function chooseShape(mode) {
   shapeMode = mode;
-  if (!ui.shapeButtons) return;
-  for (const btn of ui.shapeButtons) {
-    const active = Number(btn.dataset.shape) === mode;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', String(active));
+  // Return to ordinary click-to-spawn when switching from manipulation tools;
+  // preserve 'launch' so users can pick a new shape to slingshot immediately.
+  if (toolMode !== 'spawn' && toolMode !== 'launch') {
+    setToolMode('spawn');
+  } else {
+    syncToolButtons();
   }
 }
 
+function setToolMode(mode) {
+  if (toolMode !== mode) {
+    cancelActiveInteraction();
+    if (mode !== 'select') deselectSprite();
+    toolMode = mode;
+  }
+
+  document.body.classList.remove('mode-spawn', 'mode-launch', 'mode-grab', 'mode-select', 'mode-erase');
+  document.body.classList.add(`mode-${toolMode}`);
+
+  syncToolButtons();
+  updateEmptyHint();
+}
+
+function syncToolButtons() {
+  if (ui.shapeButtons) {
+    const spawning = toolMode === 'spawn' || toolMode === 'launch';
+    for (const btn of ui.shapeButtons) {
+      const active = spawning && Number(btn.dataset.shape) === shapeMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+  if (ui.modeButtons) {
+    for (const btn of ui.modeButtons) {
+      const active = btn.dataset.mode === toolMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+}
+
+// ── World & playback actions ─────────────────────────
 function shakeWorld() {
   for (let i = 0; i < balls.length; i++) {
     const s = balls[i];
@@ -258,9 +677,24 @@ function shakeWorld() {
   }
 }
 
+function applyTimeScale() {
+  world.timeScale = isPaused ? 0 : simSpeed;
+}
+
+function setSimSpeed(speed) {
+  simSpeed = speed;
+  applyTimeScale();
+  if (!ui.speedButtons) return;
+  for (const btn of ui.speedButtons) {
+    const active = Number(btn.dataset.speed) === speed;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  }
+}
+
 function togglePause() {
   isPaused = !isPaused;
-  world.timeScale = isPaused ? 0 : 1;
+  applyTimeScale();
 
   if (ui.btnPause) {
     ui.btnPause.setAttribute('aria-pressed', String(isPaused));
@@ -268,12 +702,27 @@ function togglePause() {
     ui.btnPause.setAttribute('title', isPaused ? 'Resume (P)' : 'Pause (P)');
   }
   if (ui.pauseLabel) ui.pauseLabel.textContent = isPaused ? 'Resume' : 'Pause';
-  if (ui.iconPause) ui.iconPause.hidden = isPaused;
-  if (ui.iconPlay) ui.iconPlay.hidden = !isPaused;
+  if (ui.iconPause) ui.iconPause.toggleAttribute('hidden', isPaused);
+  if (ui.iconPlay) ui.iconPlay.toggleAttribute('hidden', !isPaused);
   if (ui.pauseBadge) ui.pauseBadge.hidden = !isPaused;
+
+  if (ui.btnStep) {
+    ui.btnStep.disabled = !isPaused;
+    ui.btnStep.setAttribute('title', isPaused ? 'Step one physics frame (.)' : 'Pause first to step');
+  }
+}
+
+// Advances exactly one Planck/Box2D physics step at the active speed preset
+function stepOnce() {
+  if (!isPaused) return;
+  const dt = (1 / (world.updateRate || 60)) * simSpeed;
+  world.physicsUpdate(dt);
+  if (selectedSprite) updateInspectorValues(selectedSprite);
 }
 
 function clearShapes() {
+  cancelActiveInteraction();
+  deselectSprite();
   if (!balls) return;
   for (let i = balls.length - 1; i >= 0; i--) {
     balls[i].remove();
@@ -281,12 +730,11 @@ function clearShapes() {
   updateShapeCountUI(true);
 }
 
-// ── Cached background gradient & dot grid ────
+// ── Cached background gradient & dot grid ────────────
 function rebuildBackground() {
   if (bgGfx) bgGfx.remove();
 
   bgGfx = createGraphics(W, H);
-  // Keep off-screen backdrop at 1x pixel density to save memory/fill-rate
   bgGfx.pixelDensity(1);
 
   const ctx = bgGfx.drawingContext;
@@ -297,7 +745,6 @@ function rebuildBackground() {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle top studio vignette
   const radial = ctx.createRadialGradient(W * 0.5, 0, 10, W * 0.5, 0, Math.max(W, H) * 0.68);
   radial.addColorStop(0, 'rgba(110, 134, 214, 0.08)');
   radial.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -315,12 +762,13 @@ function rebuildBackground() {
   }
 }
 
-// ── Floating HTML UI bindings ────────────────
+// ── Floating HTML UI bindings ────────────────────────
 function initUI() {
   ui.shapeCount = document.getElementById('shape-count');
   ui.emptyHint = document.getElementById('empty-hint');
   ui.pauseBadge = document.getElementById('pause-badge');
   ui.btnPause = document.getElementById('btn-pause');
+  ui.btnStep = document.getElementById('btn-step');
   ui.pauseLabel = document.getElementById('pause-label');
   ui.iconPause = ui.btnPause?.querySelector('.icon-pause');
   ui.iconPlay = ui.btnPause?.querySelector('.icon-play');
@@ -330,15 +778,42 @@ function initUI() {
   ui.settingsPanel = document.getElementById('settings-panel');
   ui.toggleGrid = document.getElementById('toggle-grid');
   ui.toggleHints = document.getElementById('toggle-hints');
+  ui.inspector = document.getElementById('object-inspector');
+  ui.inspectorSwatch = document.getElementById('inspector-swatch');
+  ui.inspectorType = document.getElementById('inspector-type');
+  ui.inspectorMass = document.getElementById('inspector-mass');
+  ui.inspectorSpeed = document.getElementById('inspector-speed');
+  ui.btnDeselect = document.getElementById('btn-deselect');
+  ui.btnDeleteSelected = document.getElementById('btn-delete-selected');
+
   ui.shapeButtons = Array.from(document.querySelectorAll('.tool-btn[data-shape]'));
+  ui.modeButtons = Array.from(document.querySelectorAll('.tool-btn[data-mode]'));
+  ui.speedButtons = Array.from(document.querySelectorAll('.speed-btn[data-speed]'));
 
   for (const btn of ui.shapeButtons) {
-    btn.addEventListener('click', () => setShapeMode(Number(btn.dataset.shape)));
+    btn.addEventListener('click', () => chooseShape(Number(btn.dataset.shape)));
+  }
+
+  for (const btn of ui.modeButtons) {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.mode;
+      if (m === 'launch') setToolMode(toolMode === 'launch' ? 'spawn' : 'launch');
+      else setToolMode(m);
+    });
+  }
+
+  for (const btn of ui.speedButtons) {
+    btn.addEventListener('click', () => setSimSpeed(Number(btn.dataset.speed)));
   }
 
   ui.btnShake?.addEventListener('click', shakeWorld);
   ui.btnPause?.addEventListener('click', togglePause);
+  ui.btnStep?.addEventListener('click', stepOnce);
   ui.btnClear?.addEventListener('click', clearShapes);
+  ui.btnDeselect?.addEventListener('click', deselectSprite);
+  ui.btnDeleteSelected?.addEventListener('click', () => {
+    if (selectedSprite) deleteSprite(selectedSprite);
+  });
 
   ui.btnSettings?.addEventListener('click', () => {
     const opening = ui.settingsPanel.hidden;
@@ -355,14 +830,14 @@ function initUI() {
     document.body.classList.toggle('hide-hints', !e.target.checked);
   });
 
-  // Close settings when clicking anywhere outside panel & toggle button
   document.addEventListener('pointerdown', (e) => {
     if (!ui.settingsPanel || ui.settingsPanel.hidden) return;
     if (ui.settingsPanel.contains(e.target) || ui.btnSettings.contains(e.target)) return;
     closeSettings();
   });
 
-  setShapeMode(shapeMode);
+  setToolMode('spawn');
+  setSimSpeed(1);
 }
 
 function closeSettings() {
@@ -381,5 +856,14 @@ function updateShapeCountUI(force = false) {
   }
   if (ui.emptyHint) {
     ui.emptyHint.classList.toggle('is-hidden', count > 0);
+  }
+}
+
+function updateEmptyHint() {
+  if (!ui.emptyHint) return;
+  if (toolMode === 'launch') {
+    ui.emptyHint.textContent = 'Press and pull back to aim and launch';
+  } else {
+    ui.emptyHint.textContent = 'Click or tap anywhere to drop a shape';
   }
 }

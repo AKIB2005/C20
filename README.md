@@ -12,12 +12,19 @@ The project began as a small p5.js experiment and has since been expanded with r
 
 ## Controls
 
-- **Click / Tap** anywhere on the canvas to drop the selected shape
+- **Click / Tap** anywhere on the canvas to drop the selected shape (default mode)
 - **`1` / `2` / `3`** (or bottom tool dock) — Circle, Box, Triangle
+- **`L`** (or Launch tool) — Slingshot launch mode: press at the spawn point and pull back to aim forward and set launch power (tap without dragging to drop normally)
+- **`G`** (or Grab tool) — Grab and throw existing dynamic shapes using mouse or touch
+- **`V`** (or Select tool) — Select a dynamic shape to inspect its type, mass, and speed
+- **`E`** (or Erase tool) — Remove individual dynamic shapes without affecting static obstacles
 - **`Space`** (or Shake button) — Launch shapes upward with a random impulse
-- **`P`** (or top toolbar) — Pause / Resume simulation
-- **`C`** (or Clear button) — Clear all active shapes
-- **`Esc`** — Close the Settings panel
+- **`P`** (or Pause button) — Pause / Resume simulation
+- **`.`** (or Step button, while paused) — Advance exactly one physics step at the active speed preset
+- **Speed presets (`0.25×`, `0.5×`, `1×`)** — Adjust simulation time scale
+- **`Del` / `Backspace`** (or inspector Delete button) — Delete the currently selected shape
+- **`C`** (or Clear button) — Clear all active dynamic shapes
+- **`Esc`** — Close the Settings panel, cancel an active drag, or deselect an object
 - **Settings** — Toggle background dot grid and keyboard keycap hints
 
 ## Getting Started
@@ -65,6 +72,7 @@ C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framewor
 - Replaced the unused/incompatible Matter.js dependency (`0.19.0`) with Planck.js (`1.4.2`), matching p5.play v3's physics engine requirement.
 - Pinned p5.js (`1.11.4`), Planck.js (`1.4.2`), and p5.play (`3.31.0`) to verified compatible versions, replacing the unpinned `p5play.org/v3/p5play.js` URL.
 - Updated `sketch.js` for p5.play v3 compatibility (explicit `allSprites.draw()` with `allSprites.autoDraw = false` instead of removed `drawSprites()`, and regular polygon constructor syntax for triangles).
+- Added a unified Pointer Events pipeline for mouse and touch interactions, Planck fixture hit-testing for dynamic bodies, `GrabberJoint` (`MouseJoint`) dragging, pull-back slingshot spawning, exact single-step simulation advancement (`world.physicsUpdate`), and `world.timeScale` speed presets.
 - C20 uses p5.js directly and does not use q5.js.
 
 ## Deployment

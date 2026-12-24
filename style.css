@@ -2,7 +2,7 @@
 :root {
   --bg-void: #07080c;
   --surface: rgba(15, 18, 28, 0.78);
-  --surface-popover: rgba(13, 16, 25, 0.9);
+  --surface-popover: rgba(13, 16, 25, 0.92);
   --surface-hover: rgba(255, 255, 255, 0.08);
   --surface-active: rgba(143, 168, 255, 0.16);
   --border: rgba(255, 255, 255, 0.1);
@@ -15,6 +15,7 @@
   --accent: #8fa8ff;
   --accent-soft: rgba(143, 168, 255, 0.2);
   --danger-hover: #f2848c;
+  --danger-bg: rgba(242, 132, 140, 0.12);
   --warning-bg: rgba(255, 209, 102, 0.14);
   --warning-text: #ffd166;
   --warning-border: rgba(255, 209, 102, 0.34);
@@ -83,6 +84,22 @@ html, body {
   touch-action: none;
 }
 
+body.mode-grab #canvas-container canvas {
+  cursor: grab;
+}
+
+body.mode-grab.is-dragging #canvas-container canvas {
+  cursor: grabbing;
+}
+
+body.mode-select #canvas-container canvas {
+  cursor: default;
+}
+
+body.mode-erase #canvas-container canvas {
+  cursor: cell;
+}
+
 /* ── Empty-state prompt ────────────────────────────── */
 #empty-hint {
   position: fixed;
@@ -96,7 +113,7 @@ html, body {
   letter-spacing: 0.01em;
   color: var(--text-muted);
   white-space: nowrap;
-  transition: opacity 260ms ease, transform 260ms ease;
+  transition: opacity 220ms ease, transform 220ms ease;
 }
 
 #empty-hint.is-hidden {
@@ -136,11 +153,11 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-capsule {
-  gap: 9px;
+  gap: 8px;
   padding: 6px 12px 6px 10px;
   min-height: 40px;
 }
@@ -173,7 +190,7 @@ html, body {
 }
 
 .status-badge {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   padding: 2px 7px;
@@ -181,6 +198,12 @@ html, body {
   color: var(--warning-text);
   background: var(--warning-bg);
   border: 1px solid var(--warning-border);
+}
+
+.speed-capsule {
+  gap: 2px;
+  padding: 4px;
+  min-height: 40px;
 }
 
 .action-capsule {
@@ -191,7 +214,10 @@ html, body {
 
 /* ── Buttons ───────────────────────────────────────── */
 .icon-btn,
-.tool-btn {
+.tool-btn,
+.speed-btn,
+.inspector-close,
+.inspector-delete {
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
@@ -203,7 +229,7 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
   cursor: pointer;
   white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
@@ -216,42 +242,65 @@ html, body {
 
 .icon-btn {
   height: 32px;
-  padding: 0 10px;
+  padding: 0 9px;
+}
+
+.speed-btn {
+  height: 32px;
+  min-width: 44px;
+  padding: 0 8px;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .icon-btn svg,
-.tool-btn svg {
+.tool-btn svg,
+.inspector-delete svg {
   flex-shrink: 0;
 }
 
-.icon-btn:hover,
-.tool-btn:hover {
+.icon-btn:hover:not(:disabled),
+.tool-btn:hover,
+.speed-btn:hover,
+.inspector-close:hover {
   background: var(--surface-hover);
   color: var(--text);
 }
 
-.icon-btn:active,
-.tool-btn:active {
+.icon-btn:active:not(:disabled),
+.tool-btn:active,
+.speed-btn:active,
+.inspector-delete:active {
   transform: scale(0.96);
+}
+
+.icon-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
 }
 
 .icon-btn:focus-visible,
 .tool-btn:focus-visible,
+.speed-btn:focus-visible,
+.inspector-close:focus-visible,
+.inspector-delete:focus-visible,
 .toggle-input:focus-visible + .toggle-track {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 .icon-btn[aria-pressed="true"],
-.icon-btn[aria-expanded="true"] {
+.icon-btn[aria-expanded="true"],
+.speed-btn.is-active {
   background: var(--surface-active);
   color: var(--text);
   border-color: var(--border-accent);
 }
 
-.btn-clear:hover {
+.btn-clear:hover,
+.inspector-delete:hover {
   color: var(--danger-hover);
-  background: rgba(242, 132, 140, 0.12);
+  background: var(--danger-bg);
 }
 
 /* ── Bottom tool dock ──────────────────────────────── */
@@ -266,14 +315,14 @@ html, body {
 }
 
 .dock-capsule {
-  gap: 4px;
+  gap: 3px;
   padding: 5px;
   max-width: 100%;
 }
 
 .tool-btn {
   height: 40px;
-  padding: 0 12px;
+  padding: 0 10px;
 }
 
 .tool-btn.is-active {
@@ -284,6 +333,15 @@ html, body {
 
 .tool-btn.is-active svg {
   color: var(--accent);
+}
+
+.tool-btn[data-mode="erase"].is-active {
+  background: var(--danger-bg);
+  border-color: rgba(242, 132, 140, 0.48);
+}
+
+.tool-btn[data-mode="erase"].is-active svg {
+  color: var(--danger-hover);
 }
 
 .tool-action.is-pulsing {
@@ -315,22 +373,94 @@ body.hide-hints .tool-key {
   display: none;
 }
 
+/* ── Compact selected-object inspector ─────────────── */
+.object-inspector {
+  position: fixed;
+  left: var(--edge-left);
+  bottom: calc(var(--edge-bottom) + 64px);
+  z-index: 15;
+  width: 192px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 11px 12px;
+  background: var(--surface-popover);
+}
+
+.inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inspector-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+
+.inspector-type {
+  font-size: 0.84rem;
+  font-weight: 620;
+  color: var(--text);
+  flex: 1;
+}
+
+.inspector-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  padding: 0;
+}
+
+.inspector-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+}
+
+.stat-row dt {
+  color: var(--text-subtle);
+}
+
+.stat-row dd {
+  color: var(--text);
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspector-delete {
+  height: 30px;
+  font-size: 0.78rem;
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+
 /* ── Settings popover ──────────────────────────────── */
 .settings-panel {
   position: fixed;
   top: calc(var(--edge-top) + 48px);
   right: var(--edge-right);
   z-index: 20;
-  width: min(264px, calc(100vw - var(--edge-left) - var(--edge-right)));
+  width: min(272px, calc(100vw - var(--edge-left) - var(--edge-right)));
+  max-height: calc(100dvh - var(--edge-top) - var(--edge-bottom) - 120px);
+  overflow-y: auto;
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
   padding: 14px;
   background: var(--surface-popover);
-}
-
-.settings-panel[hidden] {
-  display: none;
 }
 
 .settings-header {
@@ -409,7 +539,7 @@ body.hide-hints .tool-key {
 .shortcuts-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .shortcut-row {
@@ -417,36 +547,55 @@ body.hide-hints .tool-key {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   color: var(--text-subtle);
 }
 
-.shortcut-row > span {
+.shortcut-row > span:first-child {
   flex: 1;
 }
 
-/* ── Tablet & mobile responsiveness ────────────────── */
-@media (max-width: 640px) {
-  .btn-label,
+/* ── Responsive breakpoints ────────────────────────── */
+@media (max-width: 1120px) {
   .tool-key {
     display: none;
   }
+}
 
-  .brand-capsule {
-    padding: 6px 10px 6px 8px;
-    gap: 7px;
+@media (max-width: 860px) {
+  .btn-label {
+    display: none;
   }
 
   .icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 34px;
     padding: 0;
   }
 
-  .tool-btn {
-    height: 44px;
-    padding: 0 11px;
-    gap: 6px;
+  /* Stack compact speed selector cleanly below top-right controls */
+  .speed-capsule {
+    position: fixed;
+    top: calc(var(--edge-top) + 48px);
+    right: var(--edge-right);
+    min-height: 32px;
+    padding: 3px;
+  }
+
+  .speed-btn {
+    height: 26px;
+    min-width: 40px;
+    padding: 0 7px;
+    font-size: 0.72rem;
+  }
+
+  .settings-panel {
+    top: calc(var(--edge-top) + 88px);
+  }
+}
+
+@media (max-width: 720px) {
+  .tool-label {
+    display: none;
   }
 
   .dock-capsule {
@@ -454,31 +603,57 @@ body.hide-hints .tool-key {
     padding: 4px;
   }
 
-  #empty-hint {
-    font-size: 0.8rem;
-    bottom: calc(var(--edge-bottom) + 64px);
-  }
-}
-
-@media (max-width: 390px) {
-  .tool-label {
-    display: none;
-  }
-
   .tool-btn {
-    width: 48px;
+    width: 40px;
+    height: 44px;
     padding: 0;
   }
 }
 
-@media (pointer: coarse) {
+@media (max-width: 420px) {
+  .brand-capsule {
+    padding: 5px 10px 5px 8px;
+    gap: 6px;
+    min-height: 38px;
+  }
+
+  .status-badge {
+    display: none;
+  }
+
+  .action-capsule {
+    min-height: 38px;
+    padding: 3px;
+  }
+
   .icon-btn {
-    min-width: 40px;
-    min-height: 40px;
+    width: 33px;
+    height: 32px;
+  }
+
+  .divider {
+    height: 15px;
+    margin: 0 1px;
+  }
+
+  .dock-capsule {
+    gap: 1px;
+    padding: 4px;
   }
 
   .tool-btn {
-    min-height: 44px;
+    width: 37px;
+    height: 44px;
+  }
+
+  .object-inspector {
+    width: min(192px, calc(100vw - var(--edge-left) - var(--edge-right)));
+    bottom: calc(var(--edge-bottom) + 62px);
+  }
+
+  #empty-hint {
+    font-size: 0.79rem;
+    bottom: calc(var(--edge-bottom) + 64px);
   }
 }
 
@@ -491,6 +666,8 @@ body.hide-hints .tool-key {
 
   .icon-btn:active,
   .tool-btn:active,
+  .speed-btn:active,
+  .inspector-delete:active,
   .tool-action.is-pulsing {
     transform: none;
   }
