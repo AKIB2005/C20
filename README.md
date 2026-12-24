@@ -26,7 +26,14 @@ The project began as a small p5.js experiment and has since been expanded with r
 - **`Del` / `Backspace`** (or inspector Delete button) — Delete the currently selected shape
 - **`C`** (or Clear button) — Clear all active dynamic shapes
 - **`Esc`** — Close the Settings panel, cancel an active drag, or deselect an object
-- **Settings** — Adjust bounded world gravity (`0.0–25.0`, default `10.0`) with reset, and toggle background dot grid and keyboard keycap hints
+- **Settings** — Adjust bounded world gravity (`0.0–25.0`, default `10.0`) with reset; toggle collision effects, motion trails, and effect quality (`Low`, `Medium`, `High`); and toggle background dot grid and keyboard keycap hints
+
+## Visual Effects & Motion
+
+- **Collision particles:** Material-aware visual feedback driven by Planck.js `post-solve` impulses (`Wood` dust, `Rubber` flecks, `Metal` spark streaks, `Ice` shards). Emission uses a mass-independent velocity-delta threshold, per-body cooldown, and a fixed pre-allocated particle pool (`160` max slots) so resting contacts do not emit particles and paused frames do not advance effects.
+- **Motion trails:** Optional short, tapered trails for fast-moving and slingshot-launched bodies using bounded per-body typed-array buffers (`Float32Array`). Trails sample only when simulation time advances and clear automatically on disable, clear, delete, or resize.
+- **Interaction feedback:** Subtle hover outlines on dynamic bodies in Grab, Select, and Erase modes, exact polygon selection outlines, directional slingshot power cues, and lightweight spawn/erase/shake rings (enabled at `Medium` and `High` quality).
+- **Effect quality & reduced motion:** `Low`, `Medium`, and `High` presets adjust particle caps (`48` / `96` / `160`), emission counts, trail lengths (`5` / `8` / `12`), and feedback rings. Narrow/low-core environments default to `Low` quality with trails off. When `prefers-reduced-motion: reduce` is active, effects and trails default to off and quality defaults to `Low`.
 
 ## Getting Started
 
@@ -75,6 +82,7 @@ C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framewor
 - Updated `sketch.js` for p5.play v3 compatibility (explicit `allSprites.draw()` with `allSprites.autoDraw = false` instead of removed `drawSprites()`, and regular polygon constructor syntax for triangles).
 - Added a unified Pointer Events pipeline for mouse and touch interactions, Planck fixture hit-testing for dynamic bodies, `GrabberJoint` (`MouseJoint`) dragging, pull-back slingshot spawning, exact single-step simulation advancement (`world.physicsUpdate`), and `world.timeScale` speed presets.
 - Added centralized material presets (`Wood`, `Rubber`, `Metal`, `Ice`), Pentagon and Hexagon convex polygon shapes with exact vertex selection outlines, live editable fixture properties (`density` with `body.resetMassData()`, `friction`, `restitution`), and bounded gravity controls (`0.0–25.0`, default `10.0`).
+- Added pooled collision particles via Planck.js `post-solve`, bounded `Float32Array` motion trails, hover/slingshot feedback cues, configurable effect quality tiers (`Low`, `Medium`, `High`), and `prefers-reduced-motion` handling.
 - C20 uses p5.js directly and does not use q5.js.
 
 ## Deployment

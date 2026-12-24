@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 //  C20  –  p5.play v3 + Planck.js Physics Lab
-//  Phase 4: Material presets, editable properties, polygons,
-//           and bounded gravity controls
+//  Phase 5: Pooled collision particles, bounded motion trails,
+//           interaction feedback, and effects settings
 // ─────────────────────────────────────────────────────────────
 
 // ── Config & constants ───────────────────────────────────────
@@ -16,6 +16,20 @@ const MAX_THROW_SPEED = 24;
 const LAUNCH_DRAG_THRESHOLD = 6;
 const INSPECTOR_INTERVAL_MS = 120;
 const PRESET_EPSILON = 0.001;
+
+// Visual effect pool capacities (allocated once at startup)
+const MAX_PARTICLES_POOL = 160;
+const MAX_RINGS_POOL = 12;
+const MAX_TRAIL_CAPACITY = 12;
+const IMPACT_COOLDOWN_SEC = 0.07;
+const LAUNCH_TRAIL_DURATION_SEC = 1.4;
+const MAX_IMPACTS_PER_STEP = 6;
+
+const EFFECT_QUALITY = {
+  low: { maxParticles: 48, perImpact: 3, maxTrailLen: 5, trailMinSpeed: 7.5, rings: false },
+  medium: { maxParticles: 96, perImpact: 5, maxTrailLen: 8, trailMinSpeed: 5.5, rings: true },
+  high: { maxParticles: 160, perImpact: 8, maxTrailLen: 12, trailMinSpeed: 4.5, rings: true },
+};
 
 const PROP_LIMITS = {
   density: { min: 0.1, max: 10 },
@@ -42,6 +56,9 @@ const MATERIALS = {
     color: '#d49a6a',
     stroke: '#9f6b43',
     strokeWeight: 1.5,
+    fxRgb: [224, 178, 134],
+    trailRgb: [212, 154, 106],
+    spark: false,
   },
   rubber: {
     label: 'Rubber',
@@ -51,6 +68,9 @@ const MATERIALS = {
     color: '#e86a78',
     stroke: '#f7a3ad',
     strokeWeight: 1.5,
+    fxRgb: [244, 146, 158],
+    trailRgb: [232, 106, 120],
+    spark: false,
   },
   metal: {
     label: 'Metal',
@@ -60,6 +80,10 @@ const MATERIALS = {
     color: '#8d99ae',
     stroke: '#c7d2e2',
     strokeWeight: 1.5,
+    fxRgb: [226, 232, 246],
+    sparkRgb: [255, 214, 128],
+    trailRgb: [164, 178, 200],
+    spark: true,
   },
   ice: {
     label: 'Ice',
@@ -69,6 +93,9 @@ const MATERIALS = {
     color: '#7dd3fc',
     stroke: '#cfefff',
     strokeWeight: 1.5,
+    fxRgb: [204, 240, 255],
+    trailRgb: [125, 211, 252],
+    spark: false,
   },
 };
 
@@ -80,6 +107,13 @@ let isPaused = false;
 let simSpeed = 1;             // 0.25 | 0.5 | 1
 let gravityY = DEFAULT_GRAVITY;
 let showGrid = true;
+
+// Visual effects state (initialized with device & reduced-motion defaults)
+let reducedMotionQuery = null;
+let prefersReducedMotion = false;
+let effectsEnabled = true;
+let trailsEnabled = true;
+let effectQuality = 'medium';
 
 let W = 640;
 let H = 480;
@@ -94,9 +128,24 @@ let lastCount = -1;
 let lastInspectorTick = 0;
 let shakePulseTimer = 0;
 
+// ── Pre-allocated effect pools (zero per-frame allocations) ──
+const particlePool = [];
+let particleCursor = 0;
+let activeParticles = 0;
+
+const ringPool = [];
+let ringCursor = 0;
+let activeRings = 0;
+
+let lastPhysicsTime = 0;
+let lastImpactStepTime = -1;
+let impactsThisStep = 0;
+let worldManifold = null;     // reused Planck WorldManifold instance
+
 // ── Interaction state (reused, cleaned up on cancel/clear/resize) ──
 let activePointerId = null;
 let selectedSprite = null;
+let hoverSprite = null;
 let grabbedSprite = null;
 let grabJoint = null;
 
@@ -121,17 +170,21 @@ function setup() {
   W = size.w;
   H = size.h;
 
-  // Cap DPR to avoid excessive fill-rate on high-density displays
   pixelDensity(Math.min(window.devicePixelRatio || 1, 2));
 
   cnv = createCanvas(W, H);
   cnv.parent('canvas-container');
 
+  initEffectPools();
+  initEffectDefaults();
+
   // p5.play v3 uses Planck.js (Box2D) under the hood
   world.gravity.y = gravityY;
   applyTimeScale();
+  lastPhysicsTime = world.physicsTime || 0;
+  world.on('post-solve', onPostSolve);
 
-  // Explicit draw lets overlays render above sprites cleanly
+  // Explicit draw lets trails, sprites, particles, and overlays layer cleanly
   allSprites.autoDraw = false;
 
   balls = new Group();
@@ -148,7 +201,25 @@ function setup() {
 function draw() {
   image(bgGfx, 0, 0, W, H);
 
+  // Advance visual-only systems strictly when simulation time progresses
+  const pt = world.physicsTime || 0;
+  const simDt = pt - lastPhysicsTime;
+  if (simDt > 0) {
+    lastPhysicsTime = pt;
+    const clampedDt = Math.min(simDt, 0.05);
+    if (trailsEnabled) sampleTrails(pt);
+    if (effectsEnabled) stepEffects(clampedDt);
+  }
+
+  if (trailsEnabled) drawTrails();
+
   allSprites.draw();
+
+  if (effectsEnabled) {
+    drawParticles();
+    drawRings();
+  }
+
   drawOverlays();
 
   // Cull dynamic bodies that fell below the viewport (no array clone)
@@ -157,6 +228,7 @@ function draw() {
     if (s.y > H + 80) {
       if (s === grabbedSprite) releaseGrab(false);
       if (s === selectedSprite) deselectSprite();
+      if (s === hoverSprite) hoverSprite = null;
       s.remove();
     }
   }
@@ -175,12 +247,402 @@ function draw() {
   } else if (selectedSprite) {
     deselectSprite();
   }
+
+  if (hoverSprite && hoverSprite.removed) {
+    hoverSprite = null;
+  }
 }
 
-// ── Overlays (selection outline, grab tether, slingshot aim) ─
+// ── Effect pools & collision emission ────────────────────────
+function initEffectPools() {
+  particlePool.length = 0;
+  for (let i = 0; i < MAX_PARTICLES_POOL; i++) {
+    particlePool.push({
+      active: false,
+      x: 0, y: 0,
+      vx: 0, vy: 0,
+      age: 0, life: 0.35,
+      size: 2,
+      r: 220, g: 228, b: 245,
+      spark: false,
+    });
+  }
+
+  ringPool.length = 0;
+  for (let i = 0; i < MAX_RINGS_POOL; i++) {
+    ringPool.push({
+      active: false,
+      x: 0, y: 0,
+      age: 0, life: 0.28,
+      startR: 8, endR: 28,
+      r: 143, g: 168, b: 255,
+    });
+  }
+}
+
+function initEffectDefaults() {
+  if (window.matchMedia) {
+    reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    prefersReducedMotion = reducedMotionQuery.matches;
+    reducedMotionQuery.addEventListener('change', (e) => {
+      prefersReducedMotion = e.matches;
+      if (prefersReducedMotion) {
+        setEffectsEnabled(false);
+        setTrailsEnabled(false);
+        setEffectQuality('low');
+      }
+      syncReducedMotionBadge();
+    });
+  }
+
+  const isConstrained = W < 640 || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+  if (prefersReducedMotion) {
+    effectsEnabled = false;
+    trailsEnabled = false;
+    effectQuality = 'low';
+  } else if (isConstrained) {
+    effectsEnabled = true;
+    trailsEnabled = false;
+    effectQuality = 'low';
+  } else {
+    effectsEnabled = true;
+    trailsEnabled = true;
+    effectQuality = 'medium';
+  }
+}
+
+function onPostSolve(contact, impulse) {
+  if (!effectsEnabled || !contact || !impulse) return;
+
+  const pt = world.physicsTime || 0;
+  if (pt !== lastImpactStepTime) {
+    lastImpactStepTime = pt;
+    impactsThisStep = 0;
+  }
+  if (impactsThisStep >= MAX_IMPACTS_PER_STEP) return;
+
+  const normals = impulse.normalImpulses;
+  if (!normals || normals.length === 0) return;
+  let maxImp = normals[0];
+  if (normals.length > 1 && normals[1] > maxImp) maxImp = normals[1];
+  if (maxImp <= 0.001) return;
+
+  const bodyA = contact.getFixtureA()?.getBody();
+  const bodyB = contact.getFixtureB()?.getBody();
+  if (!bodyA || !bodyB) return;
+
+  // Mass-independent normal velocity delta (avoids resting heavy bodies emitting particles)
+  const invMassA = bodyA.isDynamic() && bodyA.getMass() > 0 ? 1 / bodyA.getMass() : 0;
+  const invMassB = bodyB.isDynamic() && bodyB.getMass() > 0 ? 1 / bodyB.getMass() : 0;
+  const invMassSum = invMassA + invMassB;
+  if (invMassSum <= 0) return;
+  const deltaVn = maxImp * invMassSum;
+  const threshold = Math.max(1.35, gravityY * 0.09);
+  if (deltaVn < threshold) return;
+
+  const sprA = bodyA.sprite;
+  const sprB = bodyB.sprite;
+  const dynA = sprA && !sprA.removed && bodyA.isDynamic();
+  const dynB = sprB && !sprB.removed && bodyB.isDynamic();
+  if (!dynA && !dynB) return;
+
+  // Per-body cooldown prevents sustained-contact chatter
+  const primary = dynA && (!dynB || (bodyA.getMass() <= bodyB.getMass())) ? sprA : sprB;
+  if (primary._lastFxTime !== undefined && pt - primary._lastFxTime < IMPACT_COOLDOWN_SEC) {
+    return;
+  }
+  primary._lastFxTime = pt;
+
+  if (!worldManifold) worldManifold = new planck.WorldManifold();
+  contact.getWorldManifold(worldManifold);
+  const cp = worldManifold.points[0];
+  if (!cp) return;
+
+  const meter = world.meterSize || 60;
+  const x = cp.x * meter;
+  const y = cp.y * meter;
+  if (x < -20 || x > W + 20 || y < -20 || y > H + 20) return;
+
+  const intensity = Math.min(1, (deltaVn - threshold) / 9);
+  const sign = primary === sprA ? -1 : 1;
+  const nx = worldManifold.normal.x * sign;
+  const ny = worldManifold.normal.y * sign;
+  const mat = MATERIALS[primary._c20Material] || MATERIALS.wood;
+
+  emitImpactBurst(x, y, nx, ny, intensity, mat);
+  impactsThisStep++;
+}
+
+function emitImpactBurst(x, y, nx, ny, intensity, mat) {
+  const tier = EFFECT_QUALITY[effectQuality];
+  const count = Math.max(1, Math.round(1 + intensity * (tier.perImpact - 1)));
+  const useSpark = mat.spark && intensity > 0.35;
+  const rgb = useSpark ? mat.sparkRgb : mat.fxRgb;
+  const baseAngle = Math.atan2(ny, nx);
+
+  for (let i = 0; i < count; i++) {
+    if (activeParticles >= tier.maxParticles) break;
+    const p = nextParticleSlot();
+    if (!p) break;
+
+    const angle = baseAngle + (Math.random() - 0.5) * 1.9;
+    const speed = (40 + Math.random() * 115) * (0.55 + intensity * 0.9);
+
+    p.active = true;
+    p.x = x;
+    p.y = y;
+    p.vx = Math.cos(angle) * speed;
+    p.vy = Math.sin(angle) * speed - 12;
+    p.age = 0;
+    p.life = useSpark ? 0.16 + Math.random() * 0.14 : 0.24 + Math.random() * 0.22;
+    p.size = useSpark ? 1.5 : (1.8 + Math.random() * 1.8) * (0.85 + intensity * 0.35);
+    p.r = rgb[0];
+    p.g = rgb[1];
+    p.b = rgb[2];
+    p.spark = useSpark;
+    activeParticles++;
+  }
+}
+
+function nextParticleSlot() {
+  const len = particlePool.length;
+  for (let i = 0; i < len; i++) {
+    const idx = (particleCursor + i) % len;
+    if (!particlePool[idx].active) {
+      particleCursor = (idx + 1) % len;
+      return particlePool[idx];
+    }
+  }
+  return null;
+}
+
+function emitRing(x, y, startR, endR, rgb, life = 0.28) {
+  if (!effectsEnabled || !EFFECT_QUALITY[effectQuality].rings) return;
+  const len = ringPool.length;
+  let slot = null;
+  for (let i = 0; i < len; i++) {
+    const idx = (ringCursor + i) % len;
+    if (!ringPool[idx].active) {
+      ringCursor = (idx + 1) % len;
+      slot = ringPool[idx];
+      break;
+    }
+  }
+  if (!slot) {
+    slot = ringPool[ringCursor];
+    ringCursor = (ringCursor + 1) % len;
+  } else {
+    activeRings++;
+  }
+
+  slot.active = true;
+  slot.x = x;
+  slot.y = y;
+  slot.age = 0;
+  slot.life = life;
+  slot.startR = startR;
+  slot.endR = endR;
+  slot.r = rgb[0];
+  slot.g = rgb[1];
+  slot.b = rgb[2];
+}
+
+function stepEffects(dt) {
+  if (activeParticles > 0) {
+    const drag = Math.max(0, 1 - dt * 2.8);
+    const grav = gravityY * 22;
+    for (let i = 0; i < particlePool.length; i++) {
+      const p = particlePool[i];
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        activeParticles--;
+        continue;
+      }
+      p.vx *= drag;
+      p.vy = p.vy * drag + grav * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+  }
+
+  if (activeRings > 0) {
+    for (let i = 0; i < ringPool.length; i++) {
+      const r = ringPool[i];
+      if (!r.active) continue;
+      r.age += dt;
+      if (r.age >= r.life) {
+        r.active = false;
+        activeRings--;
+      }
+    }
+  }
+}
+
+function drawParticles() {
+  if (activeParticles <= 0) return;
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  for (let i = 0; i < particlePool.length; i++) {
+    const p = particlePool[i];
+    if (!p.active) continue;
+    const t = 1 - p.age / p.life;
+    const alpha = t * t * 0.85;
+    if (alpha <= 0.02) continue;
+
+    if (p.spark) {
+      ctx.strokeStyle = `rgba(${p.r},${p.g},${p.b},${alpha.toFixed(3)})`;
+      ctx.lineWidth = p.size;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - p.vx * 0.032, p.y - p.vy * 0.032);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = `rgba(${p.r},${p.g},${p.b},${alpha.toFixed(3)})`;
+      const s = p.size * (0.55 + t * 0.45);
+      ctx.fillRect(p.x - s * 0.5, p.y - s * 0.5, s, s);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawRings() {
+  if (activeRings <= 0) return;
+  const ctx = drawingContext;
+  ctx.save();
+
+  for (let i = 0; i < ringPool.length; i++) {
+    const r = ringPool[i];
+    if (!r.active) continue;
+    const k = r.age / r.life;
+    const ease = 1 - (1 - k) * (1 - k);
+    const radius = r.startR + (r.endR - r.startR) * ease;
+    const alpha = (1 - k) * 0.52;
+    if (alpha <= 0.02) continue;
+
+    ctx.strokeStyle = `rgba(${r.r},${r.g},${r.b},${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.6 * (1 - k * 0.5);
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function clearParticlesAndRings() {
+  for (let i = 0; i < particlePool.length; i++) particlePool[i].active = false;
+  activeParticles = 0;
+  for (let i = 0; i < ringPool.length; i++) ringPool[i].active = false;
+  activeRings = 0;
+}
+
+// ── Bounded motion trails ────────────────────────────────────
+function sampleTrails(physicsTime) {
+  if (!balls) return;
+  const tier = EFFECT_QUALITY[effectQuality];
+  const maxLen = tier.maxTrailLen;
+
+  for (let i = 0; i < balls.length; i++) {
+    const s = balls[i];
+    if (!s || s.removed) continue;
+
+    const spd = Math.hypot(s.vel?.x ?? 0, s.vel?.y ?? 0);
+    const launchedBoost = s._launchedUntil && physicsTime < s._launchedUntil;
+    const threshold = launchedBoost ? tier.trailMinSpeed * 0.5 : tier.trailMinSpeed;
+
+    if (spd < threshold) {
+      // Decay existing trail cleanly when slowing down
+      if (s._trailCount > 0) s._trailCount--;
+      continue;
+    }
+
+    if (!s._trailX) {
+      s._trailX = new Float32Array(MAX_TRAIL_CAPACITY);
+      s._trailY = new Float32Array(MAX_TRAIL_CAPACITY);
+      s._trailHead = 0;
+      s._trailCount = 0;
+    }
+
+    const head = s._trailHead;
+    s._trailX[head] = s.x;
+    s._trailY[head] = s.y;
+    s._trailHead = (head + 1) % MAX_TRAIL_CAPACITY;
+    if (s._trailCount < maxLen) s._trailCount++;
+    else if (s._trailCount > maxLen) s._trailCount = maxLen;
+  }
+}
+
+function drawTrails() {
+  if (!balls || balls.length === 0) return;
+  const ctx = drawingContext;
+  const pt = world.physicsTime || 0;
+  const maxLen = EFFECT_QUALITY[effectQuality].maxTrailLen;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  for (let i = 0; i < balls.length; i++) {
+    const s = balls[i];
+    if (!s || s.removed || !s._trailCount || s._trailCount < 2) continue;
+
+    const count = Math.min(s._trailCount, maxLen);
+    const mat = MATERIALS[s._c20Material] || MATERIALS.wood;
+    const rgb = mat.trailRgb;
+    const launched = s._launchedUntil && pt < s._launchedUntil;
+    const baseAlpha = launched ? 0.42 : 0.24;
+    const baseWidth = launched ? 6 : 4;
+
+    const tx = s._trailX;
+    const ty = s._trailY;
+    const head = s._trailHead;
+
+    for (let k = 1; k < count; k++) {
+      const idxNew = (head - k + MAX_TRAIL_CAPACITY) % MAX_TRAIL_CAPACITY;
+      const idxOld = (head - k - 1 + MAX_TRAIL_CAPACITY) % MAX_TRAIL_CAPACITY;
+      const ratio = 1 - k / count;
+      const alpha = ratio * ratio * baseAlpha;
+      if (alpha <= 0.015) continue;
+
+      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, baseWidth * ratio);
+      ctx.beginPath();
+      ctx.moveTo(tx[idxOld], ty[idxOld]);
+      ctx.lineTo(tx[idxNew], ty[idxNew]);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function clearAllTrails() {
+  if (!balls) return;
+  for (let i = 0; i < balls.length; i++) {
+    balls[i]._trailCount = 0;
+  }
+}
+
+// ── Overlays (hover, selection outline, grab tether, slingshot aim) ─
 function drawOverlays() {
+  // Subtle hover outline for pointer manipulation tools
+  if (
+    hoverSprite &&
+    !hoverSprite.removed &&
+    hoverSprite !== selectedSprite &&
+    hoverSprite !== grabbedSprite &&
+    (toolMode === 'grab' || toolMode === 'select' || toolMode === 'erase')
+  ) {
+    const hoverColor = toolMode === 'erase' ? [242, 132, 140, 155] : [143, 168, 255, 130];
+    drawShapeOutline(hoverSprite, 4, 1.5, hoverColor);
+  }
+
   if (selectedSprite && !selectedSprite.removed) {
-    drawSelectionOutline(selectedSprite);
+    drawShapeOutline(selectedSprite, 4, 2, [143, 168, 255, 235]);
   }
 
   if (grabbedSprite && !grabbedSprite.removed && grabJoint) {
@@ -202,10 +664,11 @@ function drawOverlays() {
     const dragDist = Math.hypot(dx, dy);
 
     push();
+    const mat = MATERIALS[activeMaterial] || MATERIALS.wood;
     noFill();
-    stroke(143, 168, 255, 210);
+    stroke(mat.fxRgb[0], mat.fxRgb[1], mat.fxRgb[2], 210);
     strokeWeight(1.6);
-    circle(launchState.startX, launchState.startY, 14);
+    circle(launchState.startX, launchState.startY, 16);
 
     if (dragDist >= LAUNCH_DRAG_THRESHOLD) {
       const rawVx = dx * LAUNCH_SCALE;
@@ -227,7 +690,14 @@ function drawOverlays() {
       const tipX = launchState.startX + nx * arrowLen;
       const tipY = launchState.startY + ny * arrowLen;
 
-      if (power > 0.8) stroke(255, 209, 102, 225);
+      // Subtle forward velocity cue dots
+      noStroke();
+      fill(power > 0.8 ? 255 : 143, power > 0.8 ? 209 : 168, power > 0.8 ? 102 : 255, 110);
+      for (let t = 0.25; t <= 0.75; t += 0.25) {
+        circle(launchState.startX + nx * arrowLen * t, launchState.startY + ny * arrowLen * t, 3.2);
+      }
+
+      if (power > 0.8) stroke(255, 209, 102, 230);
       else stroke(143, 168, 255, 230);
       strokeWeight(2.2);
       line(launchState.startX, launchState.startY, tipX, tipY);
@@ -241,20 +711,19 @@ function drawOverlays() {
   }
 }
 
-function drawSelectionOutline(s) {
+function drawShapeOutline(s, pad, weight, rgba) {
   push();
   noFill();
-  stroke(143, 168, 255, 235);
-  strokeWeight(2);
+  stroke(rgba[0], rgba[1], rgba[2], rgba[3]);
+  strokeWeight(weight);
 
   if (s.shape === 'circle') {
     translate(s.x, s.y);
-    circle(0, 0, s.d + 8);
+    circle(0, 0, s.d + pad * 2);
     pop();
     return;
   }
 
-  // Trace exact Planck polygon vertices (box, triangle, pentagon, hexagon)
   const fxt = s.body ? s.body.getFixtureList() : null;
   const shape = fxt ? fxt.getShape() : null;
   const verts = shape && shape.m_vertices ? shape.m_vertices : null;
@@ -269,17 +738,16 @@ function drawSelectionOutline(s) {
       const ox = px - s.x;
       const oy = py - s.y;
       const len = Math.hypot(ox, oy) || 1;
-      vertex(px + (ox / len) * 4, py + (oy / len) * 4);
+      vertex(px + (ox / len) * pad, py + (oy / len) * pad);
     }
     endShape(CLOSE);
     pop();
     return;
   }
 
-  // Fallback for unexpected shape structures
   translate(s.x, s.y);
   rotate(s.rotation);
-  const r = Math.max(s.w, s.h) * 0.62 + 5;
+  const r = Math.max(s.w, s.h) * 0.62 + pad + 1;
   circle(0, 0, r * 2);
   pop();
 }
@@ -299,6 +767,9 @@ function windowResized() {
     if (newW === W && newH === H) return;
 
     cancelActiveInteraction();
+    hoverSprite = null;
+    clearAllTrails();
+    clearParticlesAndRings();
 
     const oldW = W;
     const oldH = H;
@@ -339,6 +810,7 @@ function initPointerEvents() {
   el.addEventListener('pointermove', onPointerMove);
   el.addEventListener('pointerup', onPointerUp);
   el.addEventListener('pointercancel', onPointerCancel);
+  el.addEventListener('pointerleave', () => { hoverSprite = null; });
   el.addEventListener('contextmenu', (e) => e.preventDefault());
 
   window.addEventListener('blur', cancelActiveInteraction);
@@ -381,6 +853,7 @@ function onPointerDown(e) {
   if (toolMode === 'grab') {
     const hit = pickDynamicSprite(pt.x, pt.y);
     if (!hit) return;
+    hoverSprite = null;
     activePointerId = e.pointerId;
     safeSetCapture(e.pointerId);
     startGrab(hit, pt.x, pt.y);
@@ -396,13 +869,28 @@ function onPointerDown(e) {
 
   if (toolMode === 'erase') {
     const hit = pickDynamicSprite(pt.x, pt.y);
-    if (hit) deleteSprite(hit);
+    if (hit) {
+      const mat = MATERIALS[hit._c20Material] || MATERIALS.wood;
+      emitRing(hit.x, hit.y, 10, 32, mat.fxRgb, 0.22);
+      deleteSprite(hit);
+    }
   }
 }
 
 function onPointerMove(e) {
-  if (activePointerId === null || e.pointerId !== activePointerId) return;
   const pt = getCanvasPoint(e);
+
+  if (activePointerId === null) {
+    // Lightweight hover preview for desktop mouse pointers
+    if (e.pointerType === 'mouse' && (toolMode === 'grab' || toolMode === 'select' || toolMode === 'erase')) {
+      hoverSprite = pickDynamicSprite(pt.x, pt.y);
+    } else if (hoverSprite) {
+      hoverSprite = null;
+    }
+    return;
+  }
+
+  if (e.pointerId !== activePointerId) return;
 
   if (launchState.active) {
     launchState.currX = pt.x;
@@ -441,7 +929,11 @@ function onPointerUp(e) {
         vx *= s;
         vy *= s;
       }
-      spawnShape(startX, startY, vx, vy);
+      const spawned = spawnShape(startX, startY, vx, vy, true);
+      if (spawned) {
+        const mat = MATERIALS[spawned._c20Material] || MATERIALS.wood;
+        emitRing(startX, startY, 10, 42, mat.fxRgb, 0.3);
+      }
     } else {
       spawnShape(startX, startY);
     }
@@ -474,6 +966,7 @@ function cancelActiveInteraction() {
     activePointerId = null;
   }
   launchState.active = false;
+  hoverSprite = null;
   releaseGrab(false);
 }
 
@@ -504,6 +997,9 @@ function releaseGrab(clampVelocity) {
       const k = MAX_THROW_SPEED / spd;
       grabbedSprite.vel.x *= k;
       grabbedSprite.vel.y *= k;
+    }
+    if (spd > 6) {
+      grabbedSprite._launchedUntil = (world.physicsTime || 0) + 0.9;
     }
   }
   grabbedSprite = null;
@@ -539,13 +1035,10 @@ function applyFixtureProperty(sprite, name, rawValue) {
     else if (name === 'restitution') fxt.setRestitution(clamped);
   }
 
-  // Planck does not automatically recompute mass/inertia on setDensity();
-  // resetMassData() recalculates mass and inertia while keeping transform and velocities.
   if (name === 'density') {
     sprite.body.resetMassData();
   }
 
-  // Check whether the sprite still matches its assigned preset
   const preset = MATERIALS[sprite._c20Material];
   if (preset) {
     const props = getFixtureProps(sprite);
@@ -594,8 +1087,6 @@ function pickDynamicSprite(x, y) {
   pickVec.x = x / meter;
   pickVec.y = y / meter;
 
-  // Iterate backward so the topmost (most recently spawned) sprite wins;
-  // tests exact Planck fixture geometry (circle, box, triangle, pentagon, hexagon).
   for (let i = balls.length - 1; i >= 0; i--) {
     const s = balls[i];
     if (!s || s.removed || !s.body) continue;
@@ -674,6 +1165,8 @@ function deleteSprite(sprite) {
   if (!sprite || sprite.removed) return;
   if (sprite === grabbedSprite) releaseGrab(false);
   if (sprite === selectedSprite) deselectSprite();
+  if (sprite === hoverSprite) hoverSprite = null;
+  sprite._trailCount = 0;
   sprite.remove();
   updateShapeCountUI(true);
 }
@@ -718,11 +1211,12 @@ function keyPressed(event) {
 }
 
 // ── Spawn a physics shape ────────────────────────────────────
-function spawnShape(x, y, initVx, initVy) {
+function spawnShape(x, y, initVx, initVy, isSlingshot = false) {
   if (balls.length >= MAX_SHAPES) {
     const oldest = balls[0];
     if (oldest === grabbedSprite) releaseGrab(false);
     if (oldest === selectedSprite) deselectSprite();
+    if (oldest === hoverSprite) hoverSprite = null;
     oldest.remove();
   }
 
@@ -736,26 +1230,30 @@ function spawnShape(x, y, initVx, initVy) {
     s = new balls.Sprite(x, y, sz, sz * random(0.65, 1.35));
     s.rotation = random(-20, 20);
   } else if (shapeMode === 3) {
-    // Triangle (p5.play v3 regular polygon: side length + shape name)
     s = new balls.Sprite(x, y, random(30, 52) * sizeScale, 'triangle');
     s.rotation = random(0, 360);
   } else if (shapeMode === 4) {
-    // Pentagon (side length scaled so outer diameter matches other shapes)
     s = new balls.Sprite(x, y, random(18, 30) * sizeScale, 'pentagon');
     s.rotation = random(0, 360);
   } else {
-    // Hexagon (side length equals circumradius)
     s = new balls.Sprite(x, y, random(14, 26) * sizeScale, 'hexagon');
     s.rotation = random(0, 360);
   }
 
   s._c20Type = SHAPE_NAMES[shapeMode];
+  s._trailCount = 0;
+  s._lastFxTime = -1;
+  s._launchedUntil = isSlingshot ? (world.physicsTime || 0) + LAUNCH_TRAIL_DURATION_SEC : 0;
 
-  // Apply material properties after collider geometry is finalized
   applyMaterialToSprite(s, activeMaterial);
 
   s.vel.x = typeof initVx === 'number' ? initVx : random(-2.5, 2.5);
   s.vel.y = typeof initVy === 'number' ? initVy : random(-1.5, 1);
+
+  if (!isSlingshot && effectsEnabled && !isPaused) {
+    const mat = MATERIALS[activeMaterial] || MATERIALS.wood;
+    emitRing(x, y, 8, 28, mat.fxRgb, 0.24);
+  }
 
   updateShapeCountUI();
   return s;
@@ -799,7 +1297,7 @@ function rebuildWalls() {
   buildWalls();
 }
 
-// ── Tool, material & mode actions ────────────────────────────
+// ── Tool, material, effects & mode actions ───────────────────
 function chooseShape(mode) {
   shapeMode = mode;
   if (toolMode !== 'spawn' && toolMode !== 'launch') {
@@ -852,6 +1350,55 @@ function syncToolButtons() {
   }
 }
 
+function setEffectsEnabled(enabled) {
+  effectsEnabled = Boolean(enabled);
+  if (!effectsEnabled) clearParticlesAndRings();
+  if (ui.toggleEffects) ui.toggleEffects.checked = effectsEnabled;
+  syncQualityButtonsState();
+}
+
+function setTrailsEnabled(enabled) {
+  trailsEnabled = Boolean(enabled);
+  if (!trailsEnabled) clearAllTrails();
+  if (ui.toggleTrails) ui.toggleTrails.checked = trailsEnabled;
+  syncQualityButtonsState();
+}
+
+function setEffectQuality(quality) {
+  if (!(quality in EFFECT_QUALITY)) return;
+  effectQuality = quality;
+  const tier = EFFECT_QUALITY[quality];
+  if (balls) {
+    for (let i = 0; i < balls.length; i++) {
+      if (balls[i]._trailCount > tier.maxTrailLen) {
+        balls[i]._trailCount = tier.maxTrailLen;
+      }
+    }
+  }
+  if (!tier.rings) {
+    for (let i = 0; i < ringPool.length; i++) ringPool[i].active = false;
+    activeRings = 0;
+  }
+  syncQualityButtonsState();
+}
+
+function syncQualityButtonsState() {
+  const disabled = !effectsEnabled && !trailsEnabled;
+  if (!ui.qualityButtons) return;
+  for (const btn of ui.qualityButtons) {
+    const active = btn.dataset.quality === effectQuality;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = disabled;
+  }
+}
+
+function syncReducedMotionBadge() {
+  if (ui.reducedMotionBadge) {
+    ui.reducedMotionBadge.hidden = !prefersReducedMotion;
+  }
+}
+
 // ── World & playback actions ─────────────────────────────────
 function setGravity(value) {
   const n = Number(value);
@@ -859,7 +1406,6 @@ function setGravity(value) {
   gravityY = Math.min(GRAVITY_MAX, Math.max(GRAVITY_MIN, n));
   world.gravity.y = gravityY;
 
-  // Wake all dynamic bodies so gravity changes apply immediately
   if (balls) {
     for (let i = 0; i < balls.length; i++) {
       balls[i].sleeping = false;
@@ -871,11 +1417,17 @@ function setGravity(value) {
 }
 
 function shakeWorld() {
+  const pt = world.physicsTime || 0;
   for (let i = 0; i < balls.length; i++) {
     const s = balls[i];
     s.sleeping = false;
     s.vel.x += random(-12, 12);
     s.vel.y += random(-16, -4);
+    if (!isPaused) s._launchedUntil = pt + 0.6;
+  }
+
+  if (balls.length > 0 && !isPaused) {
+    emitRing(W * 0.5, H * 0.5, 24, Math.min(W, H) * 0.28, [143, 168, 255], 0.34);
   }
 
   if (ui.btnShake) {
@@ -933,6 +1485,8 @@ function stepOnce() {
 function clearShapes() {
   cancelActiveInteraction();
   deselectSprite();
+  clearAllTrails();
+  clearParticlesAndRings();
   if (!balls) return;
   for (let i = balls.length - 1; i >= 0; i--) {
     balls[i].remove();
@@ -989,7 +1543,6 @@ function bindInspectorProperty(rangeEl, numEl, propName, decimals) {
         numEl.value = applied.toFixed(decimals);
         if (rangeEl) rangeEl.value = applied.toFixed(decimals);
       } else {
-        // Restore current fixture value if input was invalid/empty
         const current = getFixtureProps(selectedSprite)[propName];
         numEl.value = current.toFixed(decimals);
       }
@@ -1013,6 +1566,9 @@ function initUI() {
   ui.inputGravity = document.getElementById('input-gravity');
   ui.gravityValue = document.getElementById('gravity-value');
   ui.btnResetGravity = document.getElementById('btn-reset-gravity');
+  ui.toggleEffects = document.getElementById('toggle-effects');
+  ui.toggleTrails = document.getElementById('toggle-trails');
+  ui.reducedMotionBadge = document.getElementById('reduced-motion-badge');
   ui.toggleGrid = document.getElementById('toggle-grid');
   ui.toggleHints = document.getElementById('toggle-hints');
 
@@ -1035,6 +1591,7 @@ function initUI() {
   ui.modeButtons = Array.from(document.querySelectorAll('.tool-btn[data-mode]'));
   ui.speedButtons = Array.from(document.querySelectorAll('.speed-btn[data-speed]'));
   ui.materialButtons = Array.from(document.querySelectorAll('.mat-btn[data-material]'));
+  ui.qualityButtons = Array.from(document.querySelectorAll('.quality-btn[data-quality]'));
 
   for (const btn of ui.shapeButtons) {
     btn.addEventListener('click', () => chooseShape(Number(btn.dataset.shape)));
@@ -1056,12 +1613,19 @@ function initUI() {
     btn.addEventListener('click', () => setSimSpeed(Number(btn.dataset.speed)));
   }
 
+  for (const btn of ui.qualityButtons) {
+    btn.addEventListener('click', () => setEffectQuality(btn.dataset.quality));
+  }
+
   bindInspectorProperty(ui.inputDensity, ui.inputDensityNum, 'density', 1);
   bindInspectorProperty(ui.inputFriction, ui.inputFrictionNum, 'friction', 2);
   bindInspectorProperty(ui.inputRestitution, ui.inputRestitutionNum, 'restitution', 2);
 
   ui.inputGravity?.addEventListener('input', (e) => setGravity(e.target.value));
   ui.btnResetGravity?.addEventListener('click', () => setGravity(DEFAULT_GRAVITY));
+
+  ui.toggleEffects?.addEventListener('change', (e) => setEffectsEnabled(e.target.checked));
+  ui.toggleTrails?.addEventListener('change', (e) => setTrailsEnabled(e.target.checked));
 
   ui.btnShake?.addEventListener('click', shakeWorld);
   ui.btnPause?.addEventListener('click', togglePause);
@@ -1095,6 +1659,10 @@ function initUI() {
 
   setActiveMaterial(activeMaterial);
   setGravity(DEFAULT_GRAVITY);
+  setEffectsEnabled(effectsEnabled);
+  setTrailsEnabled(trailsEnabled);
+  setEffectQuality(effectQuality);
+  syncReducedMotionBadge();
   setToolMode('spawn');
   setSimSpeed(1);
 }
