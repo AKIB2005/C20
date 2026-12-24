@@ -44,19 +44,20 @@ C20/
 
 ## Technology
 
-C20 is built with vanilla JavaScript, HTML, and CSS, without a frontend framework or build step.
+C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framework or build step. External libraries are pinned and loaded via cdnjs in `index.html`:
 
 - **JavaScript:** Application logic, input handling, and simulation controls.
-- **p5.js (v1.11.4):** Canvas rendering and animation.
-- **p5.play (v3.31.0):** Sprite management and physics integration.
-- **Planck.js (v1.4.2):** 2D rigid-body physics.
-- **HTML5 and CSS3:** Responsive interface and layout.
+- **p5.js (`v1.11.4`):** Canvas rendering and animation loop.
+- **p5.play (`v3.31.0`):** Sprite management and physics integration.
+- **Planck.js (`v1.4.2`):** 2D rigid-body physics engine required by p5.play v3.
+- **HTML5 & CSS3:** Floating UI controls, design tokens, and responsive layout.
 
-### Technical Evolution
+### Runtime Updates
 
-C20 began as a small p5.js physics experiment. The project has since been updated to use compatible, explicitly versioned dependencies, replacing its earlier Matter.js integration with Planck.js to support the current p5.play runtime.
-
-The application continues to use p5.js. q5.js is a separate alternative and is not part of the current implementation.
+- Replaced the unused/incompatible Matter.js dependency (`0.19.0`) with Planck.js (`1.4.2`), matching p5.play v3's physics engine requirement.
+- Pinned p5.js (`1.11.4`), Planck.js (`1.4.2`), and p5.play (`3.31.0`) to verified compatible versions, replacing the unpinned `p5play.org/v3/p5play.js` URL.
+- Updated `sketch.js` for p5.play v3 compatibility (explicit `allSprites.draw()` with `allSprites.autoDraw = false` instead of removed `drawSprites()`, and regular polygon constructor syntax for triangles).
+- C20 uses p5.js directly and does not use q5.js.
 
 ## Live Demo
 
