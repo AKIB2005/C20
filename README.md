@@ -17,19 +17,22 @@ The project began as a small p5.js experiment and has since been expanded with r
 - **`Space`** (or Shake button) — Launch shapes upward with a random impulse
 - **`P`** (or top toolbar) — Pause / Resume simulation
 - **`C`** (or Clear button) — Clear all active shapes
+- **`Esc`** — Close the Settings panel
 - **Settings** — Toggle background dot grid and keyboard keycap hints
 
 ## Getting Started
 
-1. **Clone the repo:**
+To run C20 locally:
+
+1. Clone the repository:
    ```bash
    git clone https://github.com/AKIB2005/C20.git
    cd C20
    ```
 
-2. **Open `index.html` in your browser** — no build step needed!
+2. Open `index.html` in a modern web browser. No build step is required.
 
-> Libraries are loaded via CDN, so you need an internet connection to run the project.
+> External libraries are loaded via CDN, so an active internet connection is required to run C20.
 
 ## Project Structure
 
@@ -59,11 +62,9 @@ C20 is built with vanilla JavaScript, HTML5, and CSS3, with no frontend framewor
 - Updated `sketch.js` for p5.play v3 compatibility (explicit `allSprites.draw()` with `allSprites.autoDraw = false` instead of removed `drawSprites()`, and regular polygon constructor syntax for triangles).
 - C20 uses p5.js directly and does not use q5.js.
 
-## Live Demo
+## Deployment
 
-Enable GitHub Pages:  
-**Settings → Pages → Branch: main → Save**  
-Your project will be live at: `https://akib2005.github.io/C20`
+C20 is a static site and can be hosted on GitHub Pages directly from the `main` branch without a build step (**Settings → Pages → Deploy from a branch → `main`**).
 
 ## License
 
