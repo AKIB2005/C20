@@ -114,7 +114,7 @@ body.mode-connect #canvas-container canvas {
 #empty-hint {
   position: fixed;
   left: 50%;
-  bottom: calc(var(--edge-bottom) + 104px);
+  bottom: calc(var(--edge-bottom) + 114px);
   transform: translateX(-50%);
   z-index: 5;
   pointer-events: none;
@@ -256,12 +256,13 @@ body.mode-connect #canvas-container canvas {
 }
 
 .icon-btn {
-  height: 32px;
+  height: 36px;
+  min-width: 36px;
   padding: 0 9px;
 }
 
 .speed-btn {
-  height: 32px;
+  height: 34px;
   min-width: 44px;
   padding: 0 8px;
   font-size: 0.76rem;
@@ -269,8 +270,8 @@ body.mode-connect #canvas-container canvas {
 }
 
 .inline-reset-btn {
-  height: 22px;
-  padding: 0 7px;
+  height: 26px;
+  padding: 0 8px;
   font-size: 0.72rem;
   border-radius: 6px;
   color: var(--text-subtle);
@@ -357,7 +358,7 @@ body.mode-connect #canvas-container canvas {
 }
 
 .quality-btn {
-  height: 26px;
+  height: 32px;
   padding: 0 6px;
   font-size: 0.72rem;
   border-radius: 6px;
@@ -397,7 +398,7 @@ body.mode-connect #canvas-container canvas {
 }
 
 .mode-pill {
-  height: 28px;
+  height: 32px;
   padding: 0 9px;
   font-size: 0.75rem;
   border-radius: 8px;
@@ -428,7 +429,7 @@ body.mode-connect #canvas-container canvas {
 .tool-panel {
   position: fixed;
   left: var(--edge-left);
-  bottom: calc(var(--edge-bottom) + 104px);
+  bottom: calc(var(--edge-bottom) + 114px);
   z-index: 15;
   width: 224px;
   flex-direction: column;
@@ -458,7 +459,7 @@ body.mode-connect #canvas-container canvas {
 }
 
 .mat-btn {
-  height: 28px;
+  height: 32px;
   padding: 0 10px;
   font-size: 0.76rem;
   border-radius: 8px;
@@ -548,7 +549,7 @@ body.hide-hints .tool-key {
 .object-inspector {
   position: fixed;
   left: var(--edge-left);
-  bottom: calc(var(--edge-bottom) + 104px);
+  bottom: calc(var(--edge-bottom) + 114px);
   z-index: 15;
   width: 224px;
   flex-direction: column;
@@ -598,8 +599,8 @@ body.hide-hints .tool-key {
 }
 
 .inspector-close {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 7px;
   padding: 0;
   flex-shrink: 0;
@@ -714,7 +715,7 @@ body.hide-hints .tool-key {
 }
 
 .inspector-delete {
-  height: 30px;
+  height: 34px;
   font-size: 0.78rem;
   border-color: var(--border);
   color: var(--text-muted);
@@ -753,7 +754,7 @@ body.hide-hints .tool-key {
 }
 
 .scene-action-btn {
-  height: 32px;
+  height: 36px;
   padding: 0 9px;
   font-size: 0.76rem;
   border-color: var(--border);
@@ -822,6 +823,14 @@ body.hide-hints .tool-key {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.preset-list > li {
+  margin: 0;
+  padding: 0;
 }
 
 .preset-item {
@@ -986,7 +995,7 @@ body.hide-hints .tool-key {
   }
 
   .icon-btn {
-    width: 34px;
+    width: 36px;
     padding: 0;
   }
 
@@ -994,28 +1003,29 @@ body.hide-hints .tool-key {
     position: fixed;
     top: calc(var(--edge-top) + 48px);
     right: var(--edge-right);
-    min-height: 32px;
+    min-height: 36px;
     padding: 3px;
   }
 
   .speed-btn {
-    height: 26px;
-    min-width: 40px;
+    height: 32px;
+    min-width: 44px;
     padding: 0 7px;
     font-size: 0.72rem;
   }
 
   .settings-panel,
   .scenes-panel {
-    top: calc(var(--edge-top) + 88px);
+    top: calc(var(--edge-top) + 96px);
+    max-height: calc(100dvh - var(--edge-top) - var(--edge-bottom) - 168px);
   }
 
   .status-toast {
-    top: calc(var(--edge-top) + 48px);
+    top: calc(var(--edge-top) + 50px);
     left: var(--edge-left);
     transform: none;
-    max-width: calc(100vw - var(--edge-left) - var(--edge-right) - 160px);
-    padding: 5px 10px;
+    max-width: calc(100vw - var(--edge-left) - var(--edge-right) - 162px);
+    padding: 6px 10px;
     font-size: 0.74rem;
   }
 }
@@ -1041,22 +1051,22 @@ body.hide-hints .tool-key {
   .secondary-bar {
     flex-direction: column-reverse;
     gap: 6px;
-    bottom: calc(var(--edge-bottom) + 56px);
+    bottom: calc(var(--edge-bottom) + 58px);
   }
 
   .mode-pill {
-    height: 30px;
+    height: 34px;
     width: auto;
     padding: 0 9px;
     font-size: 0.73rem;
   }
 
   .tool-panel {
-    bottom: calc(var(--edge-bottom) + 144px);
+    bottom: calc(var(--edge-bottom) + 154px);
   }
 
   #empty-hint {
-    bottom: calc(var(--edge-bottom) + 144px);
+    bottom: calc(var(--edge-bottom) + 154px);
   }
 }
 
@@ -1069,7 +1079,7 @@ body.hide-hints .tool-key {
   .brand-capsule {
     padding: 5px 10px 5px 8px;
     gap: 6px;
-    min-height: 38px;
+    min-height: 40px;
   }
 
   .status-badge {
@@ -1077,13 +1087,14 @@ body.hide-hints .tool-key {
   }
 
   .action-capsule {
-    min-height: 38px;
+    min-height: 40px;
     padding: 3px;
   }
 
   .icon-btn {
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
   }
 
   .divider {
@@ -1092,14 +1103,14 @@ body.hide-hints .tool-key {
   }
 
   .mat-btn {
-    height: 28px;
-    padding: 0 8px;
+    height: 34px;
+    padding: 0 9px;
     font-size: 0.72rem;
     gap: 5px;
   }
 
   .mode-pill {
-    height: 30px;
+    height: 34px;
     padding: 0 8px;
     font-size: 0.71rem;
     gap: 4px;
@@ -1117,19 +1128,19 @@ body.hide-hints .tool-key {
 
   .object-inspector {
     width: min(224px, calc(100vw - var(--edge-left) - var(--edge-right)));
-    bottom: calc(var(--edge-bottom) + 142px);
-    max-height: calc(100dvh - 230px);
+    bottom: calc(var(--edge-bottom) + 154px);
+    max-height: calc(100dvh - 240px);
     overflow-y: auto;
   }
 
   .tool-panel {
     width: min(224px, calc(100vw - var(--edge-left) - var(--edge-right)));
-    bottom: calc(var(--edge-bottom) + 142px);
+    bottom: calc(var(--edge-bottom) + 154px);
   }
 
   #empty-hint {
     font-size: 0.78rem;
-    bottom: calc(var(--edge-bottom) + 144px);
+    bottom: calc(var(--edge-bottom) + 154px);
   }
 }
 

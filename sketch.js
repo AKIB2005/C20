@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────
 //  C20  –  p5.play v3 + Planck.js Physics Lab
-//  Phase 6: Attract/Repel forces, Explosion impulses, and
-//           Planck.js DistanceJoint connections
+//  Phase 8: Final performance optimization, accessibility,
+//           code hygiene & release readiness
 // ─────────────────────────────────────────────────────────────
 
 // ── Config & constants ───────────────────────────────────────
@@ -64,6 +64,8 @@ const SHAPE_NAMES = {
   5: 'Hexagon',
 };
 
+const EXPLOSION_FX_CSS = 'rgb(255,212,132)';
+
 // Sandbox material presets (distinct relative simulation behavior;
 // not calibrated to real-world engineering units).
 const MATERIALS = {
@@ -76,7 +78,9 @@ const MATERIALS = {
     stroke: '#9f6b43',
     strokeWeight: 1.5,
     fxRgb: [224, 178, 134],
+    fxCss: 'rgb(224,178,134)',
     trailRgb: [212, 154, 106],
+    trailCss: 'rgb(212,154,106)',
     spark: false,
   },
   rubber: {
@@ -88,7 +92,9 @@ const MATERIALS = {
     stroke: '#f7a3ad',
     strokeWeight: 1.5,
     fxRgb: [244, 146, 158],
+    fxCss: 'rgb(244,146,158)',
     trailRgb: [232, 106, 120],
+    trailCss: 'rgb(232,106,120)',
     spark: false,
   },
   metal: {
@@ -100,8 +106,11 @@ const MATERIALS = {
     stroke: '#c7d2e2',
     strokeWeight: 1.5,
     fxRgb: [226, 232, 246],
+    fxCss: 'rgb(226,232,246)',
     sparkRgb: [255, 214, 128],
+    sparkCss: 'rgb(255,214,128)',
     trailRgb: [164, 178, 200],
+    trailCss: 'rgb(164,178,200)',
     spark: true,
   },
   ice: {
@@ -113,7 +122,9 @@ const MATERIALS = {
     stroke: '#cfefff',
     strokeWeight: 1.5,
     fxRgb: [204, 240, 255],
+    fxCss: 'rgb(204,240,255)',
     trailRgb: [125, 211, 252],
+    trailCss: 'rgb(125,211,252)',
     spark: false,
   },
 };
@@ -140,6 +151,7 @@ let H = 480;
 let balls;                    // dynamic physics bodies
 let walls;                    // static boundary walls & ramps
 let cnv;                      // p5 canvas element wrapper
+let canvasRect = null;        // cached DOMRect to avoid layout reads on pointermove
 let containerEl;
 let bgGfx;                    // cached 1x-DPR gradient + optional grid
 let resizeRaf = 0;
@@ -188,9 +200,12 @@ let forceVec = null;          // reused Planck.Vec2 for force/impulse applicatio
 let connectFirstSprite = null;
 const distanceLinks = [];     // { spriteA, spriteB, joint } — stable sprite refs
 
-// Scene persistence UI state
+// Scene persistence & popover focus management state
 let pendingSceneLoad = null;  // { scene, label } awaiting confirmation
 let toastTimer = 0;
+let lastFocusedBeforeSettings = null;
+let lastFocusedBeforeScenes = null;
+let lastFocusedBeforeConfirm = null;
 
 const launchState = {
   active: false,
@@ -217,6 +232,7 @@ function setup() {
 
   cnv = createCanvas(W, H);
   cnv.parent('canvas-container');
+  refreshCanvasRect();
 
   initEffectPools();
   initEffectDefaults();
@@ -311,7 +327,7 @@ function initEffectPools() {
       vx: 0, vy: 0,
       age: 0, life: 0.35,
       size: 2,
-      r: 220, g: 228, b: 245,
+      css: 'rgb(220,228,245)',
       spark: false,
     });
   }
@@ -323,7 +339,7 @@ function initEffectPools() {
       x: 0, y: 0,
       age: 0, life: 0.28,
       startR: 8, endR: 28,
-      r: 143, g: 168, b: 255,
+      css: 'rgb(143,168,255)',
     });
   }
 }
@@ -380,8 +396,10 @@ function onPostSolve(contact, impulse) {
   if (!bodyA || !bodyB) return;
 
   // Mass-independent normal velocity delta (avoids resting heavy bodies emitting particles)
-  const invMassA = bodyA.isDynamic() && bodyA.getMass() > 0 ? 1 / bodyA.getMass() : 0;
-  const invMassB = bodyB.isDynamic() && bodyB.getMass() > 0 ? 1 / bodyB.getMass() : 0;
+  const massA = bodyA.isDynamic() ? bodyA.getMass() : 0;
+  const massB = bodyB.isDynamic() ? bodyB.getMass() : 0;
+  const invMassA = massA > 0 ? 1 / massA : 0;
+  const invMassB = massB > 0 ? 1 / massB : 0;
   const invMassSum = invMassA + invMassB;
   if (invMassSum <= 0) return;
   const deltaVn = maxImp * invMassSum;
@@ -390,12 +408,12 @@ function onPostSolve(contact, impulse) {
 
   const sprA = bodyA.sprite;
   const sprB = bodyB.sprite;
-  const dynA = sprA && !sprA.removed && bodyA.isDynamic();
-  const dynB = sprB && !sprB.removed && bodyB.isDynamic();
+  const dynA = sprA && !sprA.removed && massA > 0;
+  const dynB = sprB && !sprB.removed && massB > 0;
   if (!dynA && !dynB) return;
 
   // Per-body cooldown prevents sustained-contact chatter
-  const primary = dynA && (!dynB || (bodyA.getMass() <= bodyB.getMass())) ? sprA : sprB;
+  const primary = dynA && (!dynB || massA <= massB) ? sprA : sprB;
   if (primary._lastFxTime !== undefined && pt - primary._lastFxTime < IMPACT_COOLDOWN_SEC) {
     return;
   }
@@ -425,7 +443,7 @@ function emitImpactBurst(x, y, nx, ny, intensity, mat) {
   const tier = EFFECT_QUALITY[effectQuality];
   const count = Math.max(1, Math.round(1 + intensity * (tier.perImpact - 1)));
   const useSpark = mat.spark && intensity > 0.35;
-  const rgb = useSpark ? mat.sparkRgb : mat.fxRgb;
+  const css = useSpark ? mat.sparkCss : mat.fxCss;
   const baseAngle = Math.atan2(ny, nx);
 
   for (let i = 0; i < count; i++) {
@@ -444,9 +462,7 @@ function emitImpactBurst(x, y, nx, ny, intensity, mat) {
     p.age = 0;
     p.life = useSpark ? 0.16 + Math.random() * 0.14 : 0.24 + Math.random() * 0.22;
     p.size = useSpark ? 1.5 : (1.8 + Math.random() * 1.8) * (0.85 + intensity * 0.35);
-    p.r = rgb[0];
-    p.g = rgb[1];
-    p.b = rgb[2];
+    p.css = css;
     p.spark = useSpark;
     activeParticles++;
   }
@@ -490,9 +506,7 @@ function emitRing(x, y, startR, endR, rgb, life = 0.28) {
   slot.life = life;
   slot.startR = startR;
   slot.endR = endR;
-  slot.r = rgb[0];
-  slot.g = rgb[1];
-  slot.b = rgb[2];
+  slot.css = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
 }
 
 function stepEffects(dt) {
@@ -533,6 +547,8 @@ function drawParticles() {
   const ctx = drawingContext;
   ctx.save();
   ctx.lineCap = 'round';
+  let lastStroke = '';
+  let lastFill = '';
 
   for (let i = 0; i < particlePool.length; i++) {
     const p = particlePool[i];
@@ -541,15 +557,22 @@ function drawParticles() {
     const alpha = t * t * 0.85;
     if (alpha <= 0.02) continue;
 
+    ctx.globalAlpha = alpha;
     if (p.spark) {
-      ctx.strokeStyle = `rgba(${p.r},${p.g},${p.b},${alpha.toFixed(3)})`;
+      if (p.css !== lastStroke) {
+        ctx.strokeStyle = p.css;
+        lastStroke = p.css;
+      }
       ctx.lineWidth = p.size;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(p.x - p.vx * 0.032, p.y - p.vy * 0.032);
       ctx.stroke();
     } else {
-      ctx.fillStyle = `rgba(${p.r},${p.g},${p.b},${alpha.toFixed(3)})`;
+      if (p.css !== lastFill) {
+        ctx.fillStyle = p.css;
+        lastFill = p.css;
+      }
       const s = p.size * (0.55 + t * 0.45);
       ctx.fillRect(p.x - s * 0.5, p.y - s * 0.5, s, s);
     }
@@ -562,6 +585,7 @@ function drawRings() {
   if (activeRings <= 0) return;
   const ctx = drawingContext;
   ctx.save();
+  let lastStroke = '';
 
   for (let i = 0; i < ringPool.length; i++) {
     const r = ringPool[i];
@@ -572,7 +596,11 @@ function drawRings() {
     const alpha = (1 - k) * 0.52;
     if (alpha <= 0.02) continue;
 
-    ctx.strokeStyle = `rgba(${r.r},${r.g},${r.b},${alpha.toFixed(3)})`;
+    ctx.globalAlpha = alpha;
+    if (r.css !== lastStroke) {
+      ctx.strokeStyle = r.css;
+      lastStroke = r.css;
+    }
     ctx.lineWidth = 1.6 * (1 - k * 0.5);
     ctx.beginPath();
     ctx.arc(r.x, r.y, radius, 0, Math.PI * 2);
@@ -633,6 +661,7 @@ function drawTrails() {
 
   ctx.save();
   ctx.lineCap = 'round';
+  let lastStroke = '';
 
   for (let i = 0; i < balls.length; i++) {
     const s = balls[i];
@@ -640,7 +669,12 @@ function drawTrails() {
 
     const count = Math.min(s._trailCount, maxLen);
     const mat = MATERIALS[s._c20Material] || MATERIALS.wood;
-    const rgb = mat.trailRgb;
+    const trailCss = mat.trailCss;
+    if (trailCss !== lastStroke) {
+      ctx.strokeStyle = trailCss;
+      lastStroke = trailCss;
+    }
+
     const launched = s._launchedUntil && pt < s._launchedUntil;
     const baseAlpha = launched ? 0.42 : 0.24;
     const baseWidth = launched ? 6 : 4;
@@ -656,7 +690,7 @@ function drawTrails() {
       const alpha = ratio * ratio * baseAlpha;
       if (alpha <= 0.015) continue;
 
-      ctx.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
+      ctx.globalAlpha = alpha;
       ctx.lineWidth = Math.max(1, baseWidth * ratio);
       ctx.beginPath();
       ctx.moveTo(tx[idxOld], ty[idxOld]);
@@ -795,9 +829,7 @@ function emitExplosionBurst(cx, cy) {
     p.age = 0;
     p.life = 0.22 + Math.random() * 0.2;
     p.size = 1.8;
-    p.r = 255;
-    p.g = 212;
-    p.b = 132;
+    p.css = EXPLOSION_FX_CSS;
     p.spark = true;
     activeParticles++;
   }
@@ -909,6 +941,33 @@ function drawDistanceLinks() {
   ctx.save();
   ctx.lineCap = 'round';
 
+  // Pass 1: dark outer casing for all rods
+  ctx.strokeStyle = 'rgba(7, 8, 12, 0.65)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  for (let i = 0; i < distanceLinks.length; i++) {
+    const l = distanceLinks[i];
+    if (!l.spriteA || !l.spriteB || l.spriteA.removed || l.spriteB.removed) continue;
+    ctx.moveTo(l.spriteA.x, l.spriteA.y);
+    ctx.lineTo(l.spriteB.x, l.spriteB.y);
+  }
+  ctx.stroke();
+
+  // Pass 2: bright inner rod for all links
+  ctx.strokeStyle = 'rgba(210, 224, 248, 0.88)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i < distanceLinks.length; i++) {
+    const l = distanceLinks[i];
+    if (!l.spriteA || !l.spriteB || l.spriteA.removed || l.spriteB.removed) continue;
+    ctx.moveTo(l.spriteA.x, l.spriteA.y);
+    ctx.lineTo(l.spriteB.x, l.spriteB.y);
+  }
+  ctx.stroke();
+
+  // Pass 3: anchor pin outer rings
+  ctx.fillStyle = '#0c101b';
+  ctx.beginPath();
   for (let i = 0; i < distanceLinks.length; i++) {
     const l = distanceLinks[i];
     if (!l.spriteA || !l.spriteB || l.spriteA.removed || l.spriteB.removed) continue;
@@ -916,34 +975,29 @@ function drawDistanceLinks() {
     const ay = l.spriteA.y;
     const bx = l.spriteB.x;
     const by = l.spriteB.y;
-
-    // Dark outer casing + bright inner rod for visibility over any material
-    ctx.strokeStyle = 'rgba(7, 8, 12, 0.65)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(bx, by);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(210, 224, 248, 0.88)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(bx, by);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0c101b';
-    ctx.beginPath();
+    ctx.moveTo(ax + 3.2, ay);
     ctx.arc(ax, ay, 3.2, 0, Math.PI * 2);
+    ctx.moveTo(bx + 3.2, by);
     ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#69db7c';
-    ctx.beginPath();
-    ctx.arc(ax, ay, 1.8, 0, Math.PI * 2);
-    ctx.arc(bx, by, 1.8, 0, Math.PI * 2);
-    ctx.fill();
   }
+  ctx.fill();
+
+  // Pass 4: anchor pin inner dots
+  ctx.fillStyle = '#69db7c';
+  ctx.beginPath();
+  for (let i = 0; i < distanceLinks.length; i++) {
+    const l = distanceLinks[i];
+    if (!l.spriteA || !l.spriteB || l.spriteA.removed || l.spriteB.removed) continue;
+    const ax = l.spriteA.x;
+    const ay = l.spriteA.y;
+    const bx = l.spriteB.x;
+    const by = l.spriteB.y;
+    ctx.moveTo(ax + 1.8, ay);
+    ctx.arc(ax, ay, 1.8, 0, Math.PI * 2);
+    ctx.moveTo(bx + 1.8, by);
+    ctx.arc(bx, by, 1.8, 0, Math.PI * 2);
+  }
+  ctx.fill();
 
   ctx.restore();
 }
@@ -1121,11 +1175,15 @@ function drawShapeOutline(s, pad, weight, rgba) {
   if (verts && verts.length >= 3) {
     const meter = world.meterSize || 60;
     const xf = s.body.getTransform();
+    const cos = xf.q.c;
+    const sin = xf.q.s;
+    const tx = xf.p.x;
+    const ty = xf.p.y;
     beginShape();
     for (let i = 0; i < verts.length; i++) {
-      const wp = planck.Transform.mul(xf, verts[i]);
-      const px = wp.x * meter;
-      const py = wp.y * meter;
+      const v = verts[i];
+      const px = (cos * v.x - sin * v.y + tx) * meter;
+      const py = (sin * v.x + cos * v.y + ty) * meter;
       const ox = px - s.x;
       const oy = py - s.y;
       const len = Math.hypot(ox, oy) || 1;
@@ -1177,6 +1235,7 @@ function windowResized() {
     rebuildWalls();
     rebuildBackground();
     resizeCanvas(W, H);
+    refreshCanvasRect();
   });
 }
 
@@ -1209,16 +1268,26 @@ function initPointerEvents() {
   el.addEventListener('contextmenu', (e) => e.preventDefault());
 
   window.addEventListener('blur', cancelActiveInteraction);
+  window.addEventListener('scroll', invalidateCanvasRect, { passive: true });
   document.addEventListener('visibilitychange', () => {
+    invalidateCanvasRect();
     if (document.hidden) cancelActiveInteraction();
   });
 }
 
+function refreshCanvasRect() {
+  canvasRect = cnv?.elt ? cnv.elt.getBoundingClientRect() : null;
+}
+
+function invalidateCanvasRect() {
+  canvasRect = null;
+}
+
 function getCanvasPoint(e) {
-  const rect = cnv.elt.getBoundingClientRect();
+  if (!canvasRect) refreshCanvasRect();
   return {
-    x: e.clientX - rect.left,
-    y: e.clientY - rect.top,
+    x: e.clientX - (canvasRect ? canvasRect.left : 0),
+    y: e.clientY - (canvasRect ? canvasRect.top : 0),
   };
 }
 
@@ -1310,7 +1379,6 @@ function onPointerDown(e) {
     }
     const created = createDistanceLink(connectFirstSprite, hit);
     if (created) {
-      const mat = MATERIALS[hit._c20Material] || MATERIALS.wood;
       emitRing(hit.x, hit.y, 8, 28, [105, 219, 124], 0.24);
     }
     connectFirstSprite = null;
@@ -1666,11 +1734,17 @@ function keyPressed(event) {
     return false;
   } else if (key === 'Escape') {
     if (pendingSceneLoad) {
-      cancelPendingSceneLoad();
+      cancelPendingSceneLoad(true);
       return;
     }
-    closeSettings();
-    closeScenesPanel();
+    if (ui.scenesPanel && !ui.scenesPanel.hidden) {
+      closeScenesPanel(true);
+      return;
+    }
+    if (ui.settingsPanel && !ui.settingsPanel.hidden) {
+      closeSettings(true);
+      return;
+    }
     cancelActiveInteraction();
     connectFirstSprite = null;
     updateConnectHint();
@@ -2234,12 +2308,7 @@ function initUI() {
     if (selectedSprite) deleteSprite(selectedSprite);
   });
 
-  ui.btnSettings?.addEventListener('click', () => {
-    const opening = ui.settingsPanel.hidden;
-    if (opening) closeScenesPanel();
-    ui.settingsPanel.hidden = !opening;
-    ui.btnSettings.setAttribute('aria-expanded', String(opening));
-  });
+  ui.btnSettings?.addEventListener('click', toggleSettings);
 
   ui.btnScenes?.addEventListener('click', toggleScenesPanel);
   ui.btnSaveJson?.addEventListener('click', exportSceneToFile);
@@ -2288,30 +2357,61 @@ function initUI() {
   setSimSpeed(1);
 }
 
-function closeSettings() {
+function toggleSettings() {
+  if (!ui.settingsPanel) return;
+  const opening = ui.settingsPanel.hidden;
+  if (opening) {
+    closeScenesPanel(false);
+    lastFocusedBeforeSettings = document.activeElement instanceof HTMLElement ? document.activeElement : ui.btnSettings;
+    ui.settingsPanel.hidden = false;
+    ui.btnSettings?.setAttribute('aria-expanded', 'true');
+    focusFirstInPanel(ui.settingsPanel);
+  } else {
+    closeSettings(true);
+  }
+}
+
+function closeSettings(restoreFocus = false) {
   if (!ui.settingsPanel || ui.settingsPanel.hidden) return;
   ui.settingsPanel.hidden = true;
   ui.btnSettings?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) restoreFocusTarget(lastFocusedBeforeSettings, ui.btnSettings);
+  lastFocusedBeforeSettings = null;
 }
 
 function toggleScenesPanel() {
   if (!ui.scenesPanel) return;
   const opening = ui.scenesPanel.hidden;
   if (opening) {
-    closeSettings();
+    closeSettings(false);
     refreshQuickLoadState();
+    lastFocusedBeforeScenes = document.activeElement instanceof HTMLElement ? document.activeElement : ui.btnScenes;
+    ui.scenesPanel.hidden = false;
+    ui.btnScenes?.setAttribute('aria-expanded', 'true');
+    focusFirstInPanel(ui.scenesPanel);
   } else {
-    cancelPendingSceneLoad();
+    closeScenesPanel(true);
   }
-  ui.scenesPanel.hidden = !opening;
-  ui.btnScenes?.setAttribute('aria-expanded', String(opening));
 }
 
-function closeScenesPanel() {
+function closeScenesPanel(restoreFocus = false) {
   if (!ui.scenesPanel || ui.scenesPanel.hidden) return;
-  cancelPendingSceneLoad();
+  cancelPendingSceneLoad(false);
   ui.scenesPanel.hidden = true;
   ui.btnScenes?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) restoreFocusTarget(lastFocusedBeforeScenes, ui.btnScenes);
+  lastFocusedBeforeScenes = null;
+}
+
+function focusFirstInPanel(panel) {
+  if (!panel) return;
+  const target = panel.querySelector('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])');
+  if (target && typeof target.focus === 'function') target.focus();
+}
+
+function restoreFocusTarget(preferred, fallback) {
+  const target = preferred && preferred.isConnected && !preferred.hidden ? preferred : fallback;
+  if (target && typeof target.focus === 'function') target.focus();
 }
 
 // ── Scene serialization, validation & restoration ────────────
@@ -2528,6 +2628,7 @@ function requestLoadScene(raw, label, opts = {}) {
 
   if (!opts.skipConfirm && balls && balls.length > 0) {
     pendingSceneLoad = { scene: result.scene, label: label || result.scene.name };
+    lastFocusedBeforeConfirm = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (ui.sceneConfirmText) {
       ui.sceneConfirmText.textContent = `Replace current scene (${balls.length} shapes) with "${pendingSceneLoad.label}"?`;
     }
@@ -2542,13 +2643,19 @@ function requestLoadScene(raw, label, opts = {}) {
 function confirmPendingSceneLoad() {
   if (!pendingSceneLoad) return;
   const { scene, label } = pendingSceneLoad;
-  cancelPendingSceneLoad();
+  cancelPendingSceneLoad(false);
   applyValidatedScene(scene, label);
+  restoreFocusTarget(lastFocusedBeforeConfirm, ui.btnSaveJson);
+  lastFocusedBeforeConfirm = null;
 }
 
-function cancelPendingSceneLoad() {
+function cancelPendingSceneLoad(restoreFocus = true) {
   pendingSceneLoad = null;
   if (ui.sceneConfirm) ui.sceneConfirm.hidden = true;
+  if (restoreFocus && lastFocusedBeforeConfirm) {
+    restoreFocusTarget(lastFocusedBeforeConfirm, ui.btnScenes);
+    lastFocusedBeforeConfirm = null;
+  }
 }
 
 function exportSceneToFile() {
@@ -2669,10 +2776,10 @@ function renderPresetList() {
   ui.presetList.textContent = '';
 
   for (const preset of EXPERIMENT_PRESETS) {
+    const li = document.createElement('li');
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'preset-item';
-    btn.setAttribute('role', 'listitem');
     btn.dataset.preset = preset.id;
 
     const title = document.createElement('span');
@@ -2686,7 +2793,8 @@ function renderPresetList() {
     btn.appendChild(title);
     btn.appendChild(desc);
     btn.addEventListener('click', () => requestLoadScene(preset.scene, preset.title));
-    ui.presetList.appendChild(btn);
+    li.appendChild(btn);
+    ui.presetList.appendChild(li);
   }
 }
 
